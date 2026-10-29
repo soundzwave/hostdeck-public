@@ -1,0 +1,53 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!-- Windows SDK projection: Windows Hello (KeyCredentialManager) for the vault. -->
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationVisualStyles>true</ApplicationVisualStyles>
+    <AssemblyName>Hostdeck</AssemblyName>
+    <RootNamespace>Hostdeck</RootNamespace>
+    <Version>0.1.0-beta</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Product>Hostdeck</Product>
+    <Description>SSH, WinBox, RDP, VNC and device web UIs in tabs</Description>
+    <Authors>soundzwave, Claude (Anthropic)</Authors>
+    <Copyright>Copyright © 2026 soundzwave. MIT License.</Copyright>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- Rendered from assets/icon.svg (32 px and up) and assets/icon-small.svg (16–24 px). -->
+    <ApplicationIcon>assets\app.ico</ApplicationIcon>
+    <DebugType>embedded</DebugType>
+    <!-- UI is built in code, there is no designer to serialize control properties for. -->
+    <NoWarn>$(NoWarn);WFO1000</NoWarn>
+    <!-- The MSI project and its publish output live under installer\. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);installer\**;dist\**</DefaultItemExcludes>
+    <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Served to the terminal WebView through WebResourceRequested, nothing is unpacked to disk. -->
+    <EmbeddedResource Include="web\*" LogicalName="web/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="lang\*.json" LogicalName="lang/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="assets\app.ico" LogicalName="app.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
+    <PackageReference Include="SSH.NET" Version="2026.0.0" />
+    <PackageReference Include="System.IO.Ports" Version="10.0.14" />
+  </ItemGroup>
+
+  <!-- The WebView2 package always references its WPF control; this is a WinForms app, so drop it
+       (it only causes a WindowsBase version conflict and an extra DLL in the output). -->
+  <Target Name="DropWebView2Wpf" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
+
+</Project>

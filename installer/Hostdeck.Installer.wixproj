@@ -1,0 +1,22 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <!--
+    MSI for Hostdeck. Build from the hostdeck folder with installer\build.ps1: it publishes a
+    self-contained app into installer\publish, then builds this project into dist\.
+    WiX 5 on purpose: v6+ require accepting the Open Source Maintenance Fee terms.
+  -->
+  <PropertyGroup>
+    <ProductVersion>0.1.0</ProductVersion>
+    <VersionLabel>0.1.0-beta</VersionLabel>
+    <OutputName>Hostdeck-$(VersionLabel)-x64</OutputName>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <Cultures>en-US</Cultures>
+    <DefineConstants>ProductVersion=$(ProductVersion);VersionLabel=$(VersionLabel);PublishDir=$(MSBuildThisFileDirectory)publish</DefineConstants>
+    <!-- Per-user install into the profile: profile components legitimately use file key paths. -->
+    <SuppressIces>ICE38;ICE64;ICE91</SuppressIces>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="WixToolset.UI.wixext" Version="5.0.2" />
+    <PackageReference Include="WixToolset.Util.wixext" Version="5.0.2" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="home.css">
+</head>
+<body class="glow">
+<div class="app">
+  <main>
+    <header class="top">
+      <h1 class="page-title hidden" id="page-title"></h1>
+      <label class="search"><svg class="i" data-icon="search"></svg><input id="q" autocomplete="off" spellcheck="false" placeholder="Search hosts or user@host:port — Enter to connect" data-t-placeholder="Search hosts or user@host:port — Enter to connect"><kbd>Ctrl+F</kbd></label>
+      <div class="actions" data-for="hosts">
+        <div class="seg" id="view-toggle">
+          <button data-view="grid" title="Cards" data-t-title="Cards"><svg class="i" data-icon="grid"></svg></button>
+          <button data-view="list" title="List" data-t-title="List"><svg class="i" data-icon="list"></svg></button>
+        </div>
+        <button class="btn" id="import-btn"><svg class="i" data-icon="download"></svg><span data-t="Import">Import</span></button>
+        <button class="btn primary" id="new-host"><svg class="i" data-icon="plus"></svg><span data-t="New host">New host</span></button>
+      </div>
+      <div class="actions hidden" data-for="keychain">
+        <button class="btn primary" id="new-cred"><svg class="i" data-icon="plus"></svg><span data-t="Account">Account</span></button>
+      </div>
+      <div class="actions hidden" data-for="snippets">
+        <button class="btn primary" id="new-snippet"><svg class="i" data-icon="plus"></svg><span data-t="Snippet">Snippet</span></button>
+      </div>
+    </header>
+
+    <section class="page" id="page-hosts">
+      <div class="crumbs" id="crumbs"></div>
+      <div class="quick hidden" id="quick"></div>
+      <div id="groups-block"><h2 data-t="Groups">Groups</h2><div class="grid" id="groups"></div></div>
+      <div id="hosts-block"><h2 id="hosts-title" data-t="Hosts">Hosts</h2><div id="hosts"></div></div>
+      <div class="empty hidden" id="empty"></div>
+    </section>
+
+    <section class="page hidden" id="page-keychain">
+      <div id="vault-banner"></div>
+      <div class="grid" id="creds"></div>
+    </section>
+
+    <section class="page hidden" id="page-snippets">
+      <div class="grid" id="snippets"></div>
+    </section>
+
+    <section class="page hidden" id="page-known">
+      <div id="known"></div>
+    </section>
+
+    <section class="page hidden" id="page-settings"></section>
+  </main>
+</div>
+
+<div class="scrim hidden" id="scrim"></div>
+<aside class="drawer" id="drawer"></aside>
+<div class="menu hidden" id="menu"></div>
+<div class="toast hidden" id="toast"></div>
+<datalist id="groups-list"></datalist>
+<datalist id="fonts-list">
+  <option value="Cascadia Mono, Consolas, monospace"><option value="Consolas"><option value="Cascadia Code"><option value="Lucida Console"><option value="Courier New">
+</datalist>
+<script src="lang.js"></script>
+<script src="common.js"></script>
+<script src="highlight.js"></script>
+<script src="home.js"></script>
+</body>
+</html>

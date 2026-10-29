@@ -1,0 +1,65 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="xterm.css">
+<style>
+  html, body { margin: 0; height: 100%; background: #16181d; overflow: hidden; }
+  #term { position: absolute; top: 6px; left: 8px; right: 0; bottom: 0; }
+  .xterm .xterm-viewport { scrollbar-width: thin; scrollbar-color: #4a4d53 transparent; }
+  /* Ctrl+Shift+S: snippet picker */
+  #snip { position: absolute; z-index: 10; top: 10px; left: 50%; transform: translateX(-50%); width: min(560px, calc(100% - 40px));
+    background: #1f232b; border: 1px solid #2f3540; border-radius: 10px; box-shadow: 0 12px 40px rgba(0, 0, 0, .5);
+    font: 13px "Segoe UI", sans-serif; color: #e6e8ee; padding: 8px; }
+  #snip.hidden { display: none; }
+  #snip input { width: 100%; box-sizing: border-box; background: #12141a; color: #e6e8ee; border: 1px solid #2f3540; border-radius: 7px;
+    padding: 8px 10px; font: inherit; outline: none; }
+  #snip input:focus { border-color: #4f8cff; }
+  #snip-list { max-height: 300px; overflow-y: auto; margin-top: 6px; scrollbar-width: thin; scrollbar-color: #4a4d53 transparent; }
+  #snip .it { display: flex; gap: 12px; align-items: baseline; padding: 7px 10px; border-radius: 6px; cursor: pointer; }
+  #snip .it.sel { background: #2a3550; }
+  #snip .nm { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #snip .pv { flex: 1; min-width: 0; color: #8e96a8; font: 12px "Cascadia Mono", Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #snip .none { padding: 10px; color: #8e96a8; }
+  #snip a { color: #82b0ff; cursor: pointer; }
+  #snip .foot { display: flex; justify-content: space-between; gap: 10px; padding: 6px 4px 0; color: #6b7079; font-size: 11.5px; }
+  #snip .foot .me { color: #f5a623; }
+  /* Ctrl+Shift+F: search in the scrollback */
+  #find { position: absolute; z-index: 10; top: 8px; right: 18px; display: flex; align-items: center; gap: 4px; padding: 5px;
+    background: #1f232b; border: 1px solid #2f3540; border-radius: 9px; box-shadow: 0 8px 28px rgba(0, 0, 0, .45);
+    font: 12.5px "Segoe UI", sans-serif; color: #e6e8ee; }
+  #find.hidden { display: none; }
+  #find input { width: 220px; background: #12141a; color: #e6e8ee; border: 1px solid #2f3540; border-radius: 6px; padding: 5px 8px; font: inherit; outline: none; }
+  #find input:focus { border-color: #4f8cff; }
+  #find input.bad { border-color: #f0717b; }
+  #find-count { min-width: 74px; text-align: center; color: #8e96a8; font-size: 11.5px; }
+  #find button { background: transparent; color: #8e96a8; border: 0; border-radius: 5px; padding: 4px 7px; cursor: pointer; font: 12px Consolas, monospace; }
+  #find button:hover { background: #2a2f38; color: #e6e8ee; }
+  #find button.on { background: #2a3550; color: #82b0ff; }
+</style>
+</head>
+<body>
+<div id="term"></div>
+<div id="find" class="hidden">
+  <input id="find-q" autocomplete="off" spellcheck="false" placeholder="Find in output" data-t-placeholder="Find in output">
+  <span id="find-count"></span>
+  <button data-find="case" title="Match case" data-t-title="Match case">Aa</button>
+  <button data-find="regex" title="Regular expression" data-t-title="Regular expression">.*</button>
+  <button data-find="prev" title="Previous (Shift+Enter)" data-t-title="Previous (Shift+Enter)">↑</button>
+  <button data-find="next" title="Next (Enter)" data-t-title="Next (Enter)">↓</button>
+  <button data-find="close" title="Close (Esc)" data-t-title="Close (Esc)">✕</button>
+</div>
+<div id="snip" class="hidden">
+  <input id="snip-q" autocomplete="off" spellcheck="false" placeholder="Snippet: start typing a name or command" data-t-placeholder="Snippet: start typing a name or command">
+  <div id="snip-list"></div>
+  <div class="foot"><span id="snip-me"></span><span><span data-t="Enter to send · Esc to close ·">Enter to send · Esc to close ·</span> <a data-manage data-t="Edit snippets">Edit snippets</a></span></div>
+</div>
+<script src="lang.js"></script>
+<script src="xterm.js"></script>
+<script src="addon-fit.js"></script>
+<script src="addon-web-links.js"></script>
+<script src="addon-search.js"></script>
+<script src="highlight.js"></script>
+<script src="terminal.js"></script>
+</body>
+</html>

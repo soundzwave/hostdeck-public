@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="home.css">
+<style>
+  .sftp { display: flex; flex-direction: column; height: 100%; }
+  .bar { display: flex; align-items: center; gap: 6px; padding: 10px 14px; border-bottom: 1px solid #1d2027; }
+  .path { flex: 1; min-width: 120px; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; background: var(--input);
+    border: 1px solid var(--border); border-radius: 9px; color: var(--dim); }
+  .path:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .path input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font: 12.5px "Cascadia Mono", Consolas, monospace; }
+  .status { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: #1f232b; border-bottom: 1px solid var(--border); color: var(--dim); }
+  .status.error { color: #ffc3c8; }
+  .spin { width: 14px; height: 14px; flex: none; border: 2px solid var(--border-strong); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .list { flex: 1; overflow: auto; outline: none; }
+  .head, .row { display: grid; grid-template-columns: minmax(200px, 1fr) 100px 140px 100px; gap: 14px; align-items: center; padding: 0 16px; }
+  .head { position: sticky; top: 0; z-index: 1; height: 32px; background: var(--bg); border-bottom: 1px solid var(--border); color: var(--faint); font-size: 12px; }
+  .head [data-sort] { cursor: pointer; }
+  .head [data-sort]:hover, .head .on { color: var(--text); }
+  .head [data-sort]::after { content: attr(data-arrow); }
+  .icon-btn:disabled { opacity: .4; cursor: default; background: transparent; }
+  .r { text-align: right; }
+  .row { height: 30px; border-bottom: 1px solid #1b1e25; }
+  .row:hover { background: #1b1f27; }
+  .row.sel { background: #22324f; }
+  .row .nm { display: flex; align-items: center; gap: 9px; min-width: 0; }
+  .row .nm span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .nm svg.dir { color: #8fb3ff; }
+  .row .nm svg.file { color: var(--faint); }
+  .row .nm svg.link { color: var(--telnet); }
+  .row .c { color: var(--dim); font-size: 12.5px; white-space: nowrap; }
+  .row .mono { font-size: 11.5px; }
+  .list .empty { padding: 50px 20px; }
+
+  .drop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; background: rgba(20, 40, 80, .35);
+    border: 2px dashed var(--accent); pointer-events: none; font-size: 15px; }
+  .drop div { background: var(--surface); padding: 14px 20px; border-radius: 12px; box-shadow: var(--shadow); }
+
+  .transfers { flex: none; border-top: 1px solid var(--border); background: var(--surface); max-height: 230px; display: flex; flex-direction: column; }
+  .thead { display: flex; align-items: center; gap: 10px; padding: 8px 16px 6px; }
+  .thead span { flex: 1; color: var(--faint); font-size: 12px; }
+  #trows { overflow: auto; padding: 0 8px 8px; }
+  .tr { display: grid; grid-template-columns: 18px minmax(140px, 1fr) minmax(120px, 220px) minmax(150px, 230px) 30px; gap: 10px; align-items: center; padding: 4px 8px; border-radius: 8px; }
+  .tr:hover { background: #22262f; }
+  .tr .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tr .nm small { color: var(--faint); margin-left: 6px; }
+  .pbar { height: 6px; border-radius: 4px; background: #2a2f39; overflow: hidden; }
+  .pbar i { display: block; height: 100%; background: var(--accent); transition: width .2s; }
+  .tr.ok .pbar i { background: var(--ok); }
+  .tr.error .pbar i { background: var(--bad); }
+  .tr.canceled .pbar i { background: var(--faint); }
+  .tr .info { color: var(--dim); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tr.error .info { color: var(--bad); }
+  .tr .dirn { color: var(--faint); }
+</style>
+</head>
+<body>
+<div class="sftp">
+  <header class="bar">
+    <button class="icon-btn" id="up" title="Up (Backspace)" data-t-title="Up (Backspace)"><svg class="i" data-icon="up"></svg></button>
+    <button class="icon-btn" id="refresh" title="Refresh (F5)" data-t-title="Refresh (F5)"><svg class="i" data-icon="refresh"></svg></button>
+    <label class="path"><svg class="i" data-icon="folder"></svg><input id="path" spellcheck="false" autocomplete="off" title="Path on the device; Enter to go there" data-t-title="Path on the device; Enter to go there"></label>
+    <button class="btn small" id="mkdir" title="New folder" data-t-title="New folder"><svg class="i" data-icon="plus"></svg><span data-t="Folder">Folder</span></button>
+    <button class="btn small" id="upload" title="Upload files to this folder (or drag them from Explorer)" data-t-title="Upload files to this folder (or drag them from Explorer)"><svg class="i" data-icon="upload"></svg><span data-t="Upload">Upload</span></button>
+    <button class="btn small" id="download" title="Download the selection" data-t-title="Download the selection"><svg class="i" data-icon="download"></svg><span data-t="Download">Download</span></button>
+    <button class="btn small" id="ssh" title="SSH terminal to this host" data-t-title="SSH terminal to this host"><svg class="i" data-icon="terminal"></svg>SSH</button>
+  </header>
+  <div class="status hidden" id="status"><span class="spin hidden" id="spin"></span><span id="status-text"></span>
+    <button class="btn small primary hidden" id="retry" data-t="Connect">Connect</button></div>
+  <div class="list" id="list" tabindex="0">
+    <div class="head"><span data-sort="name" data-t="File name">File name</span><span class="r" data-sort="size" data-t="Size">Size</span><span data-sort="mtime" data-t="Modified">Modified</span><span data-t="Permissions">Permissions</span></div>
+    <div id="rows"></div>
+    <div class="empty hidden" id="empty"><div class="big" data-t="The folder is empty">The folder is empty</div><div data-t="Drag files here from Explorer to upload them.">Drag files here from Explorer to upload them.</div></div>
+  </div>
+  <div class="transfers hidden" id="transfers">
+    <div class="thead"><b data-t="Transfers">Transfers</b><span id="tsum"></span><button class="btn small" id="clear" data-t="Clear finished">Clear finished</button></div>
+    <div id="trows"></div>
+  </div>
+</div>
+<div class="drop hidden" id="drop"><div><span data-t="Drop to upload to">Drop to upload to</span> <b id="drop-path"></b></div></div>
+<div class="menu hidden" id="menu"></div>
+<div class="toast hidden" id="toast"></div>
+<script src="lang.js"></script>
+<script src="common.js"></script>
+<script src="sftp.js"></script>
+</body>
+</html>
