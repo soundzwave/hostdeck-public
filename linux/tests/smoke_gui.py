@@ -47,7 +47,19 @@ def tick():
         evaluate(app.home, "JSON.stringify({ready:typeof S!=='undefined'&&S.version,body:document.body.innerText,errors:window.__hostdeckErrors})", home_ready)
     elif phase[0] == 2:
         phase[0] = 3
-        evaluate(app.home, "go('settings');JSON.stringify({settings:!!document.querySelector('[data-set=fontSize]'),windows:document.body.innerText.includes('downloads the MSI')})", settings_ready)
+        evaluate(app.sidebar, "document.querySelector('.nav[data-page=settings] svg').dispatchEvent(new MouseEvent('click',{bubbles:true}));JSON.stringify({clicked:true})", lambda _: None)
+    elif phase[0] == 3:
+        phase[0] = 31
+        evaluate(app.home, "JSON.stringify({page:ui.page,settings:!!document.querySelector('[data-set=fontSize]'),windows:document.body.innerText.includes('downloads the MSI'),errors:window.__hostdeckErrors})", settings_ready)
+    elif phase[0] == 32:
+        phase[0] = 321
+        evaluate(app.home, "go('hosts');JSON.stringify({ok:true})", lambda _: phase.__setitem__(0, 33))
+    elif phase[0] == 33:
+        app.lookup_action("settings").activate(None)
+        phase[0] = 34
+    elif phase[0] == 34:
+        phase[0] = 341
+        evaluate(app.home, "JSON.stringify({native:true,page:ui.page,settings:!!document.querySelector('[data-set=fontSize]'),windows:false,errors:window.__hostdeckErrors})", settings_ready)
     elif phase[0] == 4:
         phase[0] = 5
         evaluate(app.home, "go('hosts');ui.folder='Lab';renderHosts();JSON.stringify({ok:true})", lambda _: None)
@@ -79,11 +91,18 @@ def home_ready(value):
 
 def settings_ready(value):
     value = decoded(value)
+    if value.get("page") != "settings":
+        phase[0] = 34 if value.get("native") else 3
+        return
+    if value.get("errors"):
+        errors.extend(value["errors"])
+        loop.quit()
+        return
     if not value["settings"] or value["windows"]:
         errors.append("Settings did not render correctly: " + str(value))
         loop.quit()
     else:
-        phase[0] = 4
+        phase[0] = 4 if value.get("native") else 32
 
 
 def terminal_ready(value):

@@ -8,6 +8,7 @@
     const text = `${event.message} at ${event.filename}:${event.lineno} ${event.error?.stack || ''}`;
     window.__hostdeckErrors.push(text);
     console.error(text);
+    window.webkit.messageHandlers.hostdeck.postMessage(JSON.stringify({ t: 'jsError', text }));
   });
   window.HOSTDECK_PLATFORM = 'linux';
   window.chrome = { webview: {

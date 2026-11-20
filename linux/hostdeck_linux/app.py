@@ -100,6 +100,9 @@ class Page:
             message = json.loads(value.to_string())
             if not isinstance(message, dict):
                 raise ValueError("Invalid bridge message")
+            if message.get("t") == "jsError":
+                print(f"Hostdeck page {self.name}: {message.get('text', '')}", file=sys.stderr, flush=True)
+                return
             self.app.last_input = time.monotonic()
             if not self.ready:
                 self.ready = True
@@ -120,8 +123,13 @@ class Page:
         data = json.dumps(message, ensure_ascii=True)
         def send():
             if not self.closed:
+                def finished(web, result, *_):
+                    try:
+                        web.evaluate_javascript_finish(result)
+                    except GLib.Error as ex:
+                        print(f"Hostdeck page {self.name}: {ex}", file=sys.stderr, flush=True)
                 self.web.evaluate_javascript("window.__hostdeckReceive(" + data + ")", -1,
-                                             None, None, None, None, None)
+                                             None, None, None, finished, None)
             return False
         GLib.idle_add(send)
 
@@ -162,6 +170,15 @@ class App(Gtk.Application):
         security.register_uri_scheme_as_cors_enabled("hostdeck")
         self.notebook = Gtk.Notebook(scrollable=True, hexpand=True, vexpand=True)
         self.notebook.connect("switch-page", self.switch_page)
+        settings_button = Gtk.Button(label=self.tr("Settings"))
+        settings_button.set_tooltip_text(self.tr("Settings") + " (Ctrl+,)")
+        settings_button.connect("clicked", lambda *_: self.show_settings())
+        self.notebook.set_action_widget(settings_button, Gtk.PackType.END)
+        settings_button.set_visible(True)
+        action = Gio.SimpleAction.new("settings", None)
+        action.connect("activate", lambda *_: self.show_settings())
+        self.add_action(action)
+        self.set_accels_for_action("app.settings", ["<Primary>comma"])
         self.home = Page(self, "home.html", lambda m: self.home_message(self.home, m))
         self.notebook.append_page(self.home.web, Gtk.Label(label=self.tr("Hosts")))
         self.sidebar = Page(self, "sidebar.html", lambda m: self.home_message(self.sidebar, m))
@@ -195,6 +212,8 @@ class App(Gtk.Application):
                     raw = raw.replace(b"</head>", b'<link rel="stylesheet" href="linux.css"></head>')
                 if name == "home.js":
                     raw += (ROOT / "linux/home-adapter.js").read_bytes()
+                elif name == "sidebar.js":
+                    raw += (ROOT / "linux/sidebar-adapter.js").read_bytes()
             mime = {".js": "text/javascript", ".css": "text/css", ".html": "text/html"}.get(
                 Path(name).suffix, mimetypes.guess_type(name)[0] or "application/octet-stream")
             stream = Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(raw))
@@ -229,6 +248,10 @@ document.documentElement.lang=LANG;document.addEventListener('DOMContentLoaded',
                 self.translations = json.loads((ROOT / "lang/ru.json").read_text())
             return self.translations.get(text, text)
         return text
+
+    def show_settings(self):
+        self.notebook.set_current_page(0)
+        self.home.post(dict(t="page", name="settings"))
 
     def state(self):
         s, data = self.store.settings, self.store.data
@@ -395,6 +418,8 @@ document.documentElement.lang=LANG;document.addEventListener('DOMContentLoaded',
                 GLib.idle_add(self.restore)
             return
         if action == "page":
+            if os.environ.get("HOSTDECK_DEBUG"):
+                print(f"Hostdeck navigation: {page.name} -> {m.get('name')}", file=sys.stderr, flush=True)
             if page is self.sidebar:
                 self.notebook.set_current_page(0)
                 self.home.post(dict(t="page", name=m.get("name", "hosts")))
@@ -823,9 +848,9 @@ document.documentElement.lang=LANG;document.addEventListener('DOMContentLoaded',
             # Prompt in WinBox itself; never put its password in process arguments.
             subprocess.Popen([executable, d["Host"] + (f":{d['WinBoxPort']}" if d["WinBoxPort"] != 8291 else "")], close_fds=True)
         else:
-            executable = next((p for name in ("wlfreerdp3", "sdl-freerdp3", "xfreerdp3", "xfreerdp") if (p := shutil.which(name))), None)
+            executable = next((p for name in ("wlfreerdp", "wlfreerdp3", "sdl-freerdp", "sdl-freerdp3", "xfreerdp3", "xfreerdp") if (p := shutil.which(name))), None)
             if not executable:
-                raise ValueError("Install a FreeRDP client for RDP (freerdp3-wayland or freerdp3-x11)")
+                raise ValueError("Install a FreeRDP client for RDP (freerdp-wayland / freerdp-sdl, or freerdp3-x11)")
             address = f"[{d['Host']}]" if ":" in d["Host"] else d["Host"]
             args = [executable, f"/v:{address}:{d['RdpPort']}", "/dynamic-resolution", "+clipboard"]
             user = self.store.login(d)[0]

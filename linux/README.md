@@ -9,10 +9,10 @@ The Windows application and MSI remain independent.
 
 ## Install
 
-Download/build `hostdeck_0.1.0~beta+linux.1_all.deb`, then:
+Download/build `hostdeck_0.1.0~beta+linux.2_all.deb`, then:
 
 ```sh
-sudo apt install ./hostdeck_0.1.0~beta+linux.1_all.deb
+sudo apt install ./hostdeck_0.1.0~beta+linux.2_all.deb
 hostdeck
 ```
 
@@ -46,6 +46,7 @@ sudo usermod -aG dialout "$USER"
 | Feature | Linux frontend |
 | --- | --- |
 | Host folders, search, cards/list, sidebar, host editor | Shared Windows pages |
+| Settings | Sidebar, native Settings button in the tab bar, or Ctrl+, |
 | SSH | Paramiko; passwords, OpenSSH/PEM keys, agent/default key lookup, host-key confirmation |
 | SFTP | Upload/download, directories, rename/delete, progress, cancellation, overwrite confirmation |
 | Local terminal | Bash in a controlling PTY; resize, job control, UTF-8, xterm search/highlighting/snippets |
@@ -55,7 +56,7 @@ sudo usermod -aG dialout "$USER"
 | Device websites | Separate unprivileged WebKit views, address/navigation bar, fingerprint confirmation for invalid TLS certificates |
 | Resource monitor | Separate SSH exec channel every 5 seconds; Linux/RouterOS readings |
 | Vault | Compatible master-password encryption, idle timeout and logind LockedHint locking |
-| RDP | External FreeRDP window; client prompts for password; install an ARM64 FreeRDP package |
+| RDP | External FreeRDP window; client prompts for password; install `freerdp-wayland` / `freerdp-sdl` (or the older `freerdp3-*` package names) |
 | WinBox | Optional compatible external executable; no embedded Win32 window capture. Auto defaults MikroTik to SSH |
 | Import | Hostdeck `config.json` + adjacent `vault.json` from Windows; no direct MobaXterm/WinBox importer |
 | Updates | Install a newer `.deb`; MSI updater is not used |
