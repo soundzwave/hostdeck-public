@@ -12,19 +12,28 @@ os.environ["HOSTDECK_DEBUG"] = "1"
 from gi.repository import GLib
 from hostdeck_linux.app import App
 from hostdeck_linux.core import device_defaults
-from gi.repository import WebKit
+from gi.repository import Gtk, WebKit
 
 app = App()
 app.store.data["Devices"] = [device_defaults() | dict(Name="MikroTik lab", Host="192.0.2.1", User="admin", Group="Lab"),
                              device_defaults() | dict(Name="Linux lab", Host="192.0.2.2", Kind="Linux", User="root", Group="Lab")]
 app.register(None)
 app.activate()
+# Validate the real GTK controllers, including the one which swallowed touches.
+controllers = app.split.observe_controllers()
+pan = [controllers.get_item(i) for i in range(controllers.get_n_items())
+       if isinstance(controllers.get_item(i), Gtk.GesturePan)]
+assert pan and all(g.get_propagation_phase() == Gtk.PropagationPhase.NONE for g in pan)
+assert app.split_touch_drag.get_touch_only()
+assert app.split_touch_drag.get_propagation_phase() == Gtk.PropagationPhase.BUBBLE
+assert any(isinstance(controllers.get_item(i), Gtk.GestureDrag) and
+           not controllers.get_item(i).get_touch_only() and
+           controllers.get_item(i).get_propagation_phase() != Gtk.PropagationPhase.NONE
+           for i in range(controllers.get_n_items()))
 loop = GLib.MainLoop()
 errors = []
 phase = [0]
 attempts = [0]
-nav_pages = ["hosts", "keychain", "snippets", "known", "settings"]
-nav_index = [0]
 
 
 def evaluate(page, script, callback):
@@ -48,11 +57,8 @@ def tick():
         phase[0] = 1
         evaluate(app.home, "JSON.stringify({ready:typeof S!=='undefined'&&S.version,body:document.body.innerText,errors:window.__hostdeckErrors})", home_ready)
     elif phase[0] == 2:
-        phase[0] = 21
-        app.nav_buttons[nav_pages[nav_index[0]]].emit("clicked")
-    elif phase[0] == 21:
-        phase[0] = 211
-        evaluate(app.home, "JSON.stringify({page:ui.page,errors:window.__hostdeckErrors})", navigation_ready)
+        phase[0] = 3
+        evaluate(app.sidebar, "document.querySelector('.nav[data-page=settings] svg').dispatchEvent(new MouseEvent('click',{bubbles:true}));JSON.stringify({clicked:true})", lambda _: None)
     elif phase[0] == 3:
         phase[0] = 31
         evaluate(app.home, "JSON.stringify({page:ui.page,settings:!!document.querySelector('[data-set=fontSize]'),windows:document.body.innerText.includes('downloads the MSI'),errors:window.__hostdeckErrors})", settings_ready)
@@ -92,24 +98,6 @@ def home_ready(value):
         phase[0] = 2
     else:
         phase[0] = 0
-
-
-def navigation_ready(value):
-    value = decoded(value)
-    expected = nav_pages[nav_index[0]]
-    if value.get("errors"):
-        errors.extend(value["errors"])
-        loop.quit()
-        return
-    if value.get("page") != expected:
-        phase[0] = 21
-        return
-    if not app.nav_buttons[expected].get_active():
-        errors.append("Sidebar selection did not follow " + expected)
-        loop.quit()
-        return
-    nav_index[0] += 1
-    phase[0] = 2 if nav_index[0] < len(nav_pages) else 3
 
 
 def settings_ready(value):

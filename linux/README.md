@@ -9,10 +9,10 @@ The Windows application and MSI remain independent.
 
 ## Install
 
-Download/build `hostdeck_0.1.0~beta+linux.3_all.deb`, then:
+Download/build `hostdeck_0.1.0~beta+linux.4_all.deb`, then:
 
 ```sh
-sudo apt install ./hostdeck_0.1.0~beta+linux.3_all.deb
+sudo apt install ./hostdeck_0.1.0~beta+linux.4_all.deb
 hostdeck
 ```
 
@@ -23,6 +23,11 @@ The app runs as the desktop user, including under Wayland.
 On TB375FC the launcher automatically selects GTK's GL renderer and disables
 WebKit's DMA-BUF renderer to work around allocation failures in the current Mali
 mainline driver. This does not disable the browser sandbox or alter GPU drivers.
+
+GtkPaned normally claims touch drags within 50 logical pixels of its divider,
+including the sidebar's Settings button. Hostdeck disables that broad touch
+gesture and handles touch resizing only within 8 pixels of the divider. Mouse
+resizing remains enabled; sidebar controls receive ordinary finger taps.
 
 For buntOS images using a Debian snapshot, check `apt -s install` first. On the
 tested TB375FC image, matching `gir1.2-soup-3.0=3.8.0-3` and
@@ -46,7 +51,7 @@ sudo usermod -aG dialout "$USER"
 | Feature | Linux frontend |
 | --- | --- |
 | Host folders, search, cards/list, sidebar, host editor | Shared Windows pages |
-| Navigation / Settings | Native GTK buttons at the bottom of the sidebar; Ctrl+, opens Settings |
+| Settings | Button in the original sidebar, or Ctrl+, |
 | SSH | Paramiko; passwords, OpenSSH/PEM keys, agent/default key lookup, host-key confirmation |
 | SFTP | Upload/download, directories, rename/delete, progress, cancellation, overwrite confirmation |
 | Local terminal | Bash in a controlling PTY; resize, job control, UTF-8, xterm search/highlighting/snippets |
@@ -107,7 +112,6 @@ sh linux/build-deb.sh
 The integration tests start actual SSH/SFTP transports, run a Bash PTY and use a
 PTY-backed serial port. The GUI smoke test loads real GTK/WebKit, the shared
 host/settings pages and xterm, then checks bidirectional Bash input/output.
-All five native sidebar buttons are exercised and their selected state is checked.
 The VNC smoke test negotiates a real RFB connection and validates a decoded
 framebuffer pixel through the bundled noVNC module and native TCP bridge.
 `linux.yml` runs these checks and uploads the `.deb` as an Actions artifact.
