@@ -22,6 +22,10 @@ jobs:
             python3-paramiko python3-cryptography python3-serial xvfb xauth dbus-x11
       - name: Core and network integration tests
         run: PYTHONPATH=linux /usr/bin/python3 -m unittest discover -s linux/tests -v
+      - name: Allow WebKit sandbox namespaces on the disposable CI VM
+        # Ubuntu's runner restricts unprivileged user namespaces. Permit the
+        # namespaces so bubblewrap can sandbox WebKit; keep its sandbox enabled.
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: GTK WebKit and PTY smoke test
         run: |
           PYTHONPATH=linux GTK_A11Y=none LIBGL_ALWAYS_SOFTWARE=1 GSK_RENDERER=cairo \
