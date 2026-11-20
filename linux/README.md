@@ -9,10 +9,10 @@ The Windows application and MSI remain independent.
 
 ## Install
 
-Download/build `hostdeck_0.1.0~beta+linux.4_all.deb`, then:
+Download/build `hostdeck_0.1.0~beta+linux.5_all.deb`, then:
 
 ```sh
-sudo apt install ./hostdeck_0.1.0~beta+linux.4_all.deb
+sudo apt install ./hostdeck_0.1.0~beta+linux.5_all.deb
 hostdeck
 ```
 
@@ -20,9 +20,12 @@ hostdeck
 APT installs native ARM64 GTK/WebKit/cryptography libraries on an ARM64 system,
 or x86_64 libraries on x86_64. Python 3.11+, GTK4 and WebKitGTK 6.0 are required.
 The app runs as the desktop user, including under Wayland.
-On TB375FC the launcher automatically selects GTK's GL renderer and disables
-WebKit's DMA-BUF renderer to work around allocation failures in the current Mali
-mainline driver. This does not disable the browser sandbox or alter GPU drivers.
+On TB375FC with the newer Mesa driver installed in `/opt/mesa`, the launcher
+selects the Mali render node and mounts `/opt/mesa` read-only in WebKit's
+bubblewrap sandbox before creating web processes. Otherwise sandboxed processes
+fall back to the older system Mesa libraries and software rendering. The sandbox
+stays enabled and GPU drivers are not modified. Older tablet images without that
+driver directory retain the shared-memory fallback.
 
 GtkPaned normally claims touch drags within 50 logical pixels of its divider,
 including the sidebar's Settings button. Hostdeck disables that broad touch
@@ -115,6 +118,22 @@ host/settings pages and xterm, then checks bidirectional Bash input/output.
 The VNC smoke test negotiates a real RFB connection and validates a decoded
 framebuffer pixel through the bundled noVNC module and native TCP bridge.
 `linux.yml` runs these checks and uploads the `.deb` as an Actions artifact.
+
+To measure actual rendering on a desktop (opens a temporary test profile):
+
+```sh
+PYTHONPATH=linux python3 linux/tests/bench_render.py
+```
+
+Measured on the TB375FC at a 1017×593 CSS-pixel viewport and devicePixelRatio 3,
+using 12 page switches and 90 scroll frames with the same visual effects:
+
+| Median | linux.4 software fallback | Installed linux.5 with sandboxed Mesa |
+| --- | --- | --- |
+| Frame interval while scrolling | 131 ms (~8 fps) | 34 ms (~29 fps) |
+| Hosts/settings switch (two animation frames) | 202 ms | 77 ms |
+
+These are local measurements, not performance guarantees for remote desktops.
 
 Runtime dependencies are installed from Debian/Ubuntu rather than bundled:
 PyGObject/GTK4/WebKitGTK, Paramiko, cryptography and pySerial. See the repository's

@@ -2,7 +2,7 @@
 # Pure Python + shared web assets: the same .deb runs on ARM64 and x86_64.
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-version=${1:-0.1.0~beta+linux.4}
+version=${1:-0.1.0~beta+linux.5}
 case "$version" in ''|*[!0-9A-Za-z.+~:-]*) echo 'Invalid Debian version' >&2; exit 2;; esac
 out="$root/dist"
 mkdir -p "$out"

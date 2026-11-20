@@ -15,12 +15,20 @@ import threading
 import time
 from urllib.parse import unquote, urlsplit
 
-# The TB375FC mainline Mali driver cannot allocate WebKit's default DMA-BUF
-# backing buffers. Keep the workaround local to this device, before GTK loads.
+# The tablet's newer Mali driver lives outside the standard library directories.
+# Its web processes need the same driver as GTK, including inside bubblewrap.
+TABLET_MESA = None
 try:
     if b"TB375FC" in Path("/sys/firmware/devicetree/base/model").read_bytes():
-        os.environ.setdefault("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
         os.environ.setdefault("GSK_RENDERER", "gl")
+        mesa = Path("/opt/mesa")
+        render = Path("/dev/dri/by-path/platform-13000000.gpu-render")
+        if (mesa / "lib/libEGL_mesa.so.0").exists() and render.exists():
+            TABLET_MESA = mesa.resolve()
+            os.environ.setdefault("WEBKIT_WEB_RENDER_DEVICE_FILE", str(render.resolve()))
+        else:
+            # Older images without the working Mali driver still need SHM.
+            os.environ.setdefault("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
 except OSError:
     pass
 
@@ -196,6 +204,10 @@ class App(Gtk.Application):
         self.window.set_icon_name("hostdeck")
         self.window.connect("close-request", self.closing)
         context = WebKit.WebContext.get_default()
+        if TABLET_MESA is not None:
+            # Must precede creation of every WebView/WebProcess. Read-only driver
+            # access retains the sandbox; no home directories are exposed.
+            context.add_path_to_sandbox(str(TABLET_MESA), True)
         context.register_uri_scheme("hostdeck", self.asset)
         security = context.get_security_manager()
         security.register_uri_scheme_as_local("hostdeck")
