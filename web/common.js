@@ -49,7 +49,8 @@ const KIND_TILE = { MikroTik: 'MT', Cisco: 'CS', Aruba: 'AR', Linux: 'LX' };
 const PROTO = { Ssh: 'SSH', WinBox: 'WinBox', Rdp: 'RDP', Vnc: 'VNC', Telnet: 'Telnet', Web: t('Web'), Serial: 'COM' };
 const PROTO_ICON = { WinBox: 'window', Rdp: 'monitor', Vnc: 'monitor', Web: 'globe' };
 const isUrl = s => /^https?:\/\/\S+$/i.test(s.trim());
-const isComPort = s => /^com\d+(:\d+)?$/i.test(s.trim());
+const isComPort = s => /^com\d+(:\d+)?$/i.test(s.trim()) ||
+  (window.HOSTDECK_PLATFORM === 'linux' && /^\/dev\/(?:tty|serial\/|rfcomm)/i.test(s.trim()));
 /** Ways to open a host: a COM port only as a console, a network host by anything but COM. */
 const protocolsFor = d => d.preferred === 'Serial' ? ['Serial'] : Object.keys(PROTO).filter(p => p !== 'Serial');
 /** Login for network hosts, line settings for COM ports. */

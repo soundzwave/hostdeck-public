@@ -5,3 +5,5 @@ dist/
 installer/publish/
 installer/bin/
 installer/obj/
+__pycache__/
+*.pyc

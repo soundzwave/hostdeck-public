@@ -1,0 +1,37 @@
+name: Linux
+
+on:
+  push:
+    paths: ['linux/**', 'web/**', 'lang/**', 'assets/**', '.github/workflows/linux.yml']
+  pull_request:
+    paths: ['linux/**', 'web/**', 'lang/**', 'assets/**', '.github/workflows/linux.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install native runtime and test dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-gi gir1.2-webkit-6.0 \
+            python3-paramiko python3-cryptography python3-serial xvfb xauth dbus-x11
+      - name: Core and network integration tests
+        run: PYTHONPATH=linux /usr/bin/python3 -m unittest discover -s linux/tests -v
+      - name: GTK WebKit and PTY smoke test
+        run: |
+          PYTHONPATH=linux GTK_A11Y=none LIBGL_ALWAYS_SOFTWARE=1 GSK_RENDERER=cairo \
+            xvfb-run -a dbus-run-session -- /usr/bin/python3 linux/tests/smoke_gui.py
+          PYTHONPATH=linux GTK_A11Y=none LIBGL_ALWAYS_SOFTWARE=1 GSK_RENDERER=cairo \
+            xvfb-run -a dbus-run-session -- /usr/bin/python3 linux/tests/smoke_vnc.py
+      - name: Build architecture-independent Debian package
+        run: sh linux/build-deb.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hostdeck-linux-deb
+          path: dist/*.deb
+          if-no-files-found: error

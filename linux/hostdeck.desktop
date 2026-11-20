@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Hostdeck
+Comment=SSH, SFTP, serial, VNC and device web interfaces
+Comment[ru]=SSH, SFTP, USB-консоль, VNC и веб-интерфейсы устройств
+Exec=hostdeck
+Icon=hostdeck
+Terminal=false
+Categories=Network;RemoteAccess;
+StartupWMClass=io.github.soundzwave.Hostdeck

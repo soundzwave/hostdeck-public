@@ -8,6 +8,11 @@ engineer for MikroTik, Cisco and Linux work, MobaXterm-style.
 
 English · [Русский](README.ru.md) · [Download](https://github.com/soundzwave/hostdeck/releases/latest)
 
+An experimental native **Linux ARM64 / buntOS (Lenovo TB375FC)** frontend is available:
+[installation, build and platform differences](linux/README.md). It shares the web UI and
+vault format, uses GTK4/WebKit, and opens RDP through an external FreeRDP client.
+Embedded WinBox and MultiExec are not yet ported.
+
 ## Screenshots
 
 The screenshots show demo data: documentation addresses, test servers instead of real devices.

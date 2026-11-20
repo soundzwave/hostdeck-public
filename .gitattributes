@@ -1,0 +1,3 @@
+# Linux entry points must also work from Windows checkouts.
+linux/** text eol=lf
+.github/workflows/linux.yml text eol=lf

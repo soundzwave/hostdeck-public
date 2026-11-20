@@ -25,7 +25,14 @@ each under its own license.
 - Remote Desktop ActiveX control (mstscax.dll), part of Windows.
 - WinBox by MikroTik — Hostdeck starts the user's own copy; it is not included.
 
-## Build tools only
+## Linux runtime dependencies (not bundled)
+
+The Linux frontend uses distribution packages: GTK4 and PyGObject (LGPL-2.1-or-later),
+WebKitGTK (LGPL/BSD, see the distribution copyright file), Paramiko (LGPL-2.1),
+cryptography (Apache-2.0 or BSD-3-Clause), and pySerial (BSD-3-Clause).
+Their shared libraries and Python packages are installed by APT, not included in the Hostdeck package.
+
+## Windows build tools
 
 - [WiX Toolset](https://wixtoolset.org/) 5 (MS-RL) builds the MSI installer (its standard setup dialogs are part of the MSI).
 

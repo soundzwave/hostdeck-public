@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+if [ -d /usr/lib/hostdeck/linux/hostdeck_linux ]; then
+    cd /usr/lib/hostdeck/linux
+else
+    cd "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+fi
+exec /usr/bin/python3 -m hostdeck_linux.app "$@"

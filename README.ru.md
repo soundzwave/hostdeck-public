@@ -8,6 +8,11 @@ SSH, SFTP, Telnet, COM-порт, WinBox, RDP, VNC, веб-интерфейсы �
 
 [English](README.md) · Русский · [Скачать](https://github.com/soundzwave/hostdeck/releases/latest)
 
+Экспериментальная нативная версия для **Linux ARM64 / buntOS на Lenovo TB375FC**:
+[установка, сборка и различия с Windows](linux/README.md). GTK4/WebKit, общий веб-интерфейс
+и совместимое хранилище паролей; RDP открывается через внешний FreeRDP, встроенный WinBox
+и MultiExec пока не перенесены.
+
 Интерфейс по умолчанию на английском; русский включается в *Settings → Language → Русский* (после перезапуска).
 
 ## Возможности

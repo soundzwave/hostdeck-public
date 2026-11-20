@@ -1,0 +1,14 @@
+/* Touch targets and fonts for the TB375FC's Wayland desktop. */
+body { font-family: system-ui, sans-serif; }
+button, .btn, .nav { min-height: 36px; }
+input.in, select.in { min-height: 38px; }
+.modal { overflow-y: auto; }
+.modal .box { max-height: calc(100dvh - 40px); overflow-y: auto; }
+.drawer-body { overscroll-behavior: contain; }
+@media (max-width: 800px) {
+  .top { flex-wrap: wrap; }
+  .search { min-width: 180px; }
+  .setting { flex-wrap: wrap; gap: 10px; }
+  .setting > input, .setting > select, .setting > .with-btn { max-width: 100%; }
+  .drawer { width: min(620px, 100vw); }
+}
