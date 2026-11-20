@@ -9,10 +9,10 @@ The Windows application and MSI remain independent.
 
 ## Install
 
-Download/build `hostdeck_0.1.0~beta+linux.2_all.deb`, then:
+Download/build `hostdeck_0.1.0~beta+linux.3_all.deb`, then:
 
 ```sh
-sudo apt install ./hostdeck_0.1.0~beta+linux.2_all.deb
+sudo apt install ./hostdeck_0.1.0~beta+linux.3_all.deb
 hostdeck
 ```
 
@@ -46,7 +46,7 @@ sudo usermod -aG dialout "$USER"
 | Feature | Linux frontend |
 | --- | --- |
 | Host folders, search, cards/list, sidebar, host editor | Shared Windows pages |
-| Settings | Sidebar, native Settings button in the tab bar, or Ctrl+, |
+| Navigation / Settings | Native GTK buttons at the bottom of the sidebar; Ctrl+, opens Settings |
 | SSH | Paramiko; passwords, OpenSSH/PEM keys, agent/default key lookup, host-key confirmation |
 | SFTP | Upload/download, directories, rename/delete, progress, cancellation, overwrite confirmation |
 | Local terminal | Bash in a controlling PTY; resize, job control, UTF-8, xterm search/highlighting/snippets |
@@ -107,6 +107,7 @@ sh linux/build-deb.sh
 The integration tests start actual SSH/SFTP transports, run a Bash PTY and use a
 PTY-backed serial port. The GUI smoke test loads real GTK/WebKit, the shared
 host/settings pages and xterm, then checks bidirectional Bash input/output.
+All five native sidebar buttons are exercised and their selected state is checked.
 The VNC smoke test negotiates a real RFB connection and validates a decoded
 framebuffer pixel through the bundled noVNC module and native TCP bridge.
 `linux.yml` runs these checks and uploads the `.deb` as an Actions artifact.

@@ -170,11 +170,6 @@ class App(Gtk.Application):
         security.register_uri_scheme_as_cors_enabled("hostdeck")
         self.notebook = Gtk.Notebook(scrollable=True, hexpand=True, vexpand=True)
         self.notebook.connect("switch-page", self.switch_page)
-        settings_button = Gtk.Button(label=self.tr("Settings"))
-        settings_button.set_tooltip_text(self.tr("Settings") + " (Ctrl+,)")
-        settings_button.connect("clicked", lambda *_: self.show_settings())
-        self.notebook.set_action_widget(settings_button, Gtk.PackType.END)
-        settings_button.set_visible(True)
         action = Gio.SimpleAction.new("settings", None)
         action.connect("activate", lambda *_: self.show_settings())
         self.add_action(action)
@@ -182,8 +177,41 @@ class App(Gtk.Application):
         self.home = Page(self, "home.html", lambda m: self.home_message(self.home, m))
         self.notebook.append_page(self.home.web, Gtk.Label(label=self.tr("Hosts")))
         self.sidebar = Page(self, "sidebar.html", lambda m: self.home_message(self.sidebar, m))
+        self.sidebar_container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.sidebar_container.append(self.sidebar.web)
+        footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        for prop in ("margin-start", "margin-end", "margin-bottom"):
+            footer.set_property(prop, 8)
+        navigation = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self.nav_buttons = {}
+        for page, title, icon in (
+            ("hosts", "Hosts", "view-grid-symbolic"),
+            ("keychain", "Keys & passwords", "dialog-password-symbolic"),
+            ("snippets", "Snippets", "system-run-symbolic"),
+            ("known", "Known hosts", "security-high-symbolic"),
+            ("settings", "Settings", "preferences-system-symbolic"),
+        ):
+            button = Gtk.ToggleButton(hexpand=True)
+            button.set_child(Gtk.Image.new_from_icon_name(icon))
+            button.set_tooltip_text(self.tr(title))
+            button.update_property([Gtk.AccessibleProperty.LABEL], [self.tr(title)])
+            button.set_size_request(-1, 38)
+            button.connect("clicked", lambda _, name=page: self.home_message(self.sidebar, dict(t="page", name=name)))
+            navigation.append(button)
+            self.nav_buttons[page] = button
+        footer.append(navigation)
+        shell_button = Gtk.Button(label=">_  Bash")
+        shell_button.set_size_request(-1, 36)
+        shell_button.connect("clicked", lambda *_: self.home_message(self.sidebar, dict(t="shell", id="bash")))
+        footer.append(shell_button)
+        self.vault_button = Gtk.Button()
+        self.vault_button.set_size_request(-1, 48)
+        self.vault_button.connect("clicked", lambda *_: self.home_message(self.sidebar, dict(
+            t="vault", action="setup" if not self.vault.exists else "lock" if self.vault.unlocked else "unlock")))
+        footer.append(self.vault_button)
+        self.sidebar_container.append(footer)
         split = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
-        split.set_start_child(self.sidebar.web)
+        split.set_start_child(self.sidebar_container)
         split.set_end_child(self.notebook)
         split.set_position(260)
         split.set_resize_start_child(False)
@@ -212,8 +240,6 @@ class App(Gtk.Application):
                     raw = raw.replace(b"</head>", b'<link rel="stylesheet" href="linux.css"></head>')
                 if name == "home.js":
                     raw += (ROOT / "linux/home-adapter.js").read_bytes()
-                elif name == "sidebar.js":
-                    raw += (ROOT / "linux/sidebar-adapter.js").read_bytes()
             mime = {".js": "text/javascript", ".css": "text/css", ".html": "text/html"}.get(
                 Path(name).suffix, mimetypes.guess_type(name)[0] or "application/octet-stream")
             stream = Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(raw))
@@ -253,6 +279,15 @@ document.documentElement.lang=LANG;document.addEventListener('DOMContentLoaded',
         self.notebook.set_current_page(0)
         self.home.post(dict(t="page", name="settings"))
 
+    def update_native_sidebar(self):
+        if not hasattr(self, "nav_buttons"):
+            return
+        home = self.notebook.get_current_page() == 0
+        for name, button in self.nav_buttons.items():
+            button.set_active(home and self.active_page == name)
+        title = "Vault is not set up" if not self.vault.exists else "Vault is unlocked" if self.vault.unlocked else "Vault is locked"
+        self.vault_button.set_label(self.tr(title))
+
     def state(self):
         s, data = self.store.settings, self.store.data
         settings = {camel(k): copy.deepcopy(v) for k, v in s.items()}
@@ -278,6 +313,7 @@ document.documentElement.lang=LANG;document.addEventListener('DOMContentLoaded',
             state = self.state()
             self.home.post(state)
             self.sidebar.post(state)
+            self.update_native_sidebar()
             for tab in self.tabs:
                 if tab.get("initialized") and tab.get("session") and tab["protocol"] != "Vnc":
                     tab["page"].post(self.terminal_config("config"))
@@ -425,6 +461,7 @@ document.documentElement.lang=LANG;document.addEventListener('DOMContentLoaded',
                 self.home.post(dict(t="page", name=m.get("name", "hosts")))
             self.active_page = m.get("name", "hosts")
             self.sidebar.post(dict(t="page", name=self.active_page, home=True))
+            self.update_native_sidebar()
             return
         if action in ("newHost", "edit"):
             self.notebook.set_current_page(0)
@@ -793,6 +830,7 @@ document.documentElement.lang=LANG;document.addEventListener('DOMContentLoaded',
         if not hasattr(self, "sidebar"):
             return
         self.sidebar.post(dict(t="page", name=self.active_page, home=index == 0))
+        self.update_native_sidebar()
         for tab in self.tabs:
             if tab.get("widget") is child and tab.get("page"):
                 tab["page"].post(dict(t="focus"))
@@ -814,7 +852,7 @@ document.documentElement.lang=LANG;document.addEventListener('DOMContentLoaded',
             self.notebook.set_current_page(0)
             self.home.post(dict(t="page", name="snippets"))
         elif command == "toggleSidebar":
-            self.sidebar.web.set_visible(not self.sidebar.web.get_visible())
+            self.sidebar_container.set_visible(not self.sidebar_container.get_visible())
         elif command.startswith("update"):
             self.open_url("https://github.com/soundzwave/hostdeck/releases")
 

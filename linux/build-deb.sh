@@ -2,7 +2,7 @@
 # Pure Python + shared web assets: the same .deb runs on ARM64 and x86_64.
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-version=${1:-0.1.0~beta+linux.2}
+version=${1:-0.1.0~beta+linux.3}
 case "$version" in ''|*[!0-9A-Za-z.+~:-]*) echo 'Invalid Debian version' >&2; exit 2;; esac
 out="$root/dist"
 mkdir -p "$out"
@@ -14,7 +14,7 @@ install -d "$stage/DEBIAN" "$stage/usr/lib/hostdeck/linux" "$stage/usr/bin" \
 cp -R "$root/linux/hostdeck_linux" "$stage/usr/lib/hostdeck/linux/"
 find "$stage" -type d -name __pycache__ -exec rm -rf -- {} +
 cp -R "$root/web" "$root/lang" "$stage/usr/lib/hostdeck/"
-cp "$root/linux/bridge.js" "$root/linux/home-adapter.js" "$root/linux/sidebar-adapter.js" "$root/linux/linux.css" "$stage/usr/lib/hostdeck/linux/"
+cp "$root/linux/bridge.js" "$root/linux/home-adapter.js" "$root/linux/linux.css" "$stage/usr/lib/hostdeck/linux/"
 install -m 755 "$root/linux/hostdeck" "$stage/usr/bin/hostdeck"
 install -m 644 "$root/linux/hostdeck.desktop" "$stage/usr/share/applications/"
 install -m 644 "$root/assets/icon.svg" "$stage/usr/share/icons/hicolor/scalable/apps/hostdeck.svg"
