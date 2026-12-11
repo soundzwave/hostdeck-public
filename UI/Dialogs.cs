@@ -1,3 +1,4 @@
+using Hostdeck.Import;
 using Hostdeck.Security;
 using Hostdeck.WinBox;
 
@@ -150,7 +151,7 @@ sealed class CredentialsDialog : DialogBase
     public bool SaveToDevice => save.Checked;
 
     public CredentialsDialog(string target, string? user, string? password, bool canSave, bool passwordOnly = false)
-        : base(passwordOnly ? Lang.T("VNC password") : Lang.T("Log in"))
+        : base(passwordOnly ? Lang.T("VNC password") : Lang.T("Sign-in"))
     {
         this.passwordOnly = passwordOnly;
         Paragraph(target, bold: true);
@@ -185,8 +186,8 @@ sealed class VaultSetupDialog : DialogBase
     {
         Paragraph(Lang.T("Secure password vault"), bold: true);
         Paragraph(legacyPasswords > 0
-            ? Lang.T("Saved passwords found: {0}. Set a master password — they will move into the encrypted vault, " +
-                     "and identical logins with passwords will become shared accounts.", legacyPasswords)
+            ? Lang.T("Saved passwords found: {0}. " +
+                     "Set a master password — they will move into the encrypted vault, and identical logins with passwords will become shared accounts.", legacyPasswords)
             : Lang.T("Passwords and SSH keys are stored encrypted (AES-256). Set a master password."));
         Row(Lang.T("Master password"), password, 260);
         Row(Lang.T("Repeat"), repeat, 260);
@@ -222,7 +223,8 @@ sealed class VaultSetupDialog : DialogBase
         {
             await Vault.CreateAsync(password.Text);
             if (hello.Checked && !await Vault.EnableHelloAsync())
-                MessageBox.Show(this, Lang.T("Windows Hello was not set up (cancelled or unavailable). The vault is created and unlocks with the master password; " +
+                MessageBox.Show(this, Lang.T("Windows Hello was not set up (cancelled or unavailable). " +
+                                             "The vault is created and unlocks with the master password; " +
                                              "Windows Hello can be turned on later in the settings."), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return true;
         }
@@ -246,7 +248,7 @@ sealed class UnlockDialog : DialogBase
         error = Hint("");
         error.ForeColor = Theme.Bad;
         if (Vault.HelloEnabled) AddButton("Windows Hello", (_, _) => _ = HelloAsync());
-        Finish(Lang.T("Unlock"));
+        Finish(Lang.T("Open"));
         Shown += (_, _) =>
         {
             password.Focus();
@@ -278,6 +280,41 @@ sealed class UnlockDialog : DialogBase
     {
         UseWaitCursor = true;
         var ok = await Vault.UnlockAsync(password.Text);
+        UseWaitCursor = false;
+        if (ok) return true;
+        error.Text = Lang.T("Wrong master password.");
+        password.SelectAll();
+        password.Focus();
+        return false;
+    }
+}
+
+/// <summary>Sync: the sync folder already has another computer's vault — open it here with its master password.</summary>
+sealed class JoinVaultDialog : DialogBase
+{
+    readonly TextBox password = new() { UseSystemPasswordChar = true };
+    readonly Label error;
+    readonly Vault.Share share;
+
+    public JoinVaultDialog(Vault.Share share, bool hasOwnVault) : base(Lang.T("Shared password vault"))
+    {
+        this.share = share;
+        Paragraph(Lang.T("Password vault from another computer"), bold: true);
+        Paragraph(hasOwnVault
+            ? Lang.T("The sync folder already has another computer’s vault. Enter its master password: this computer will use the same vault, and its own passwords and keys move into it. The master password becomes shared; if Windows Hello was on, turn it on again.")
+            : Lang.T("The sync folder already has another computer’s vault. Enter its master password to get the same passwords and keys here."));
+        Row(Lang.T("Master password"), password, 260);
+        Row("", ShowPassword(password), 0);
+        error = Hint("");
+        error.ForeColor = Theme.Bad;
+        Finish(Lang.T("Connect"));
+        Shown += (_, _) => password.Focus();
+    }
+
+    protected override async Task<bool> AcceptAsync()
+    {
+        UseWaitCursor = true;
+        var ok = await Vault.JoinShareAsync(share, password.Text);
         UseWaitCursor = false;
         if (ok) return true;
         error.Text = Lang.T("Wrong master password.");
@@ -360,6 +397,115 @@ sealed class CaptureDialog : DialogBase
     }
 
     protected override Task<bool> AcceptAsync() => Task.FromResult(windows.Count > 0);
+}
+
+/// <summary>
+/// Hosts with the same address (after an import, or already in the list): per address keep one host — the chosen
+/// one, completed from the others — or all of them. Sets <see cref="HostMerge.Group.Keep"/>.
+/// </summary>
+sealed class MergeDialog : DialogBase
+{
+    readonly List<(HostMerge.Group Group, ComboBox Choice)> rows = new();
+
+    public MergeDialog(IReadOnlyList<HostMerge.Group> groups, bool import) : base(Lang.T("Address matches"))
+    {
+        Paragraph(import
+            ? Lang.T("Imported addresses are already in the list or repeat in the import ({0}). What should stay?", groups.Count)
+            : Lang.T("Several hosts share an address ({0}). What should stay?", groups.Count), bold: true);
+        Hint(Lang.T("One entry: the chosen one stays and its empty fields (login, ports, key, account, password, jump host, notes) are filled from the others; the others are not added, or are removed from the list. All: every entry is a host of its own."));
+
+        var quick = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 6) };
+        var one = new Button { Text = Lang.T("One entry everywhere"), AutoSize = true };
+        var all = new Button { Text = Lang.T("All separate everywhere"), AutoSize = true };
+        quick.Controls.Add(one);
+        quick.Controls.Add(all);
+        Wide(quick);
+
+        var list = new FlowLayoutPanel
+        {
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            AutoScroll = true,
+            Width = 700,
+            Height = Math.Min(440, 40 + groups.Sum(g => 64 + 20 * g.Members.Count)),
+            Margin = new Padding(0, 4, 0, 8),
+        };
+        foreach (var g in groups)
+        {
+            var block = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Margin = new Padding(0, 0, 0, 12) };
+            block.Controls.Add(new Label
+            {
+                Text = g.Address, AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(0, 2, 0, 2),
+            });
+            block.Controls.Add(new Label
+            {
+                Text = string.Join("\n", g.Members.Select(Describe)), AutoSize = true, ForeColor = Theme.TextDim,
+                MaximumSize = new Size(660, 0), Margin = new Padding(12, 0, 0, 4),
+            });
+            var choice = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 520, Margin = new Padding(12, 0, 0, 0) };
+            foreach (var m in g.Members)
+                choice.Items.Add(m.Existing
+                    ? Lang.T("One entry: “{0}” (already in the list)", m.Device.Title)
+                    : Lang.T("One entry: “{0}” (imported)", m.Device.Title));
+            choice.Items.Add(Lang.T("All ({0}) separately", g.Members.Count));
+            choice.SelectedIndex = g.Keep >= 0 && g.Keep < g.Members.Count ? g.Keep : g.Members.Count;
+            block.Controls.Add(choice);
+            list.Controls.Add(block);
+            rows.Add((g, choice));
+            initial[g] = g.Keep;
+        }
+        Wide(list);
+
+        one.Click += (_, _) =>
+        {
+            foreach (var (g, c) in rows) if (c.SelectedIndex == g.Members.Count) c.SelectedIndex = DefaultOne(g);
+        };
+        all.Click += (_, _) =>
+        {
+            foreach (var (g, c) in rows) c.SelectedIndex = g.Members.Count;
+        };
+        Finish(Lang.T("Apply"));
+    }
+
+    // "One entry everywhere" picks what the group started with (the host already in the list), unless that was "all".
+    readonly Dictionary<HostMerge.Group, int> initial = new();
+    int DefaultOne(HostMerge.Group g) => initial.TryGetValue(g, out var i) && i >= 0 && i < g.Members.Count ? i : 0;
+
+    static readonly Device Defaults = new();
+
+    /// <summary>"core-rdp · RDP 3390 · Administrator · MobaXterm — already in the list, MobaXterm"</summary>
+    static string Describe(HostMerge.Member m)
+    {
+        var d = m.Device;
+        // The way it opens and every port that is not the standard one (they tell two devices behind one address apart).
+        var how = new List<string>();
+        if (d.Protocol is not (Protocol.Auto or Protocol.Sftp)) how.Add(ProtocolName(d.Protocol) + (d.PortFor(d.Protocol) != Defaults.PortFor(d.Protocol) ? " " + d.PortFor(d.Protocol) : ""));
+        foreach (var p in new[] { Protocol.Ssh, Protocol.WinBox, Protocol.Rdp, Protocol.Vnc, Protocol.Telnet, Protocol.Web })
+            if (p != d.Protocol && d.PortFor(p) != Defaults.PortFor(p)) how.Add(ProtocolName(p) + " " + d.PortFor(p));
+        var parts = new[] { "• " + d.Title, string.Join(", ", how), d.User, d.Group }.Where(p => p.Length > 0);
+        var source = m.Existing ? Lang.T("already in the list") : Lang.T("imported");
+        if (d.Origin?.StartsWith(MobaSync.Prefix, StringComparison.Ordinal) == true) source += ", MobaXterm";
+        else if (d.Origin?.StartsWith(Putty.Prefix, StringComparison.Ordinal) == true) source += ", PuTTY";
+        else if (d.Origin?.StartsWith(RemoteDesktopManager.Prefix, StringComparison.Ordinal) == true) source += ", Remote Desktop Manager";
+        if (d.HasPassword || m.Password != null) source += ", " + Lang.T("with a password");
+        return string.Join(" · ", parts) + " — " + source;
+    }
+
+    static string ProtocolName(Protocol p) => p switch
+    {
+        Protocol.Ssh => "SSH",
+        Protocol.Rdp => "RDP",
+        Protocol.Vnc => "VNC",
+        Protocol.Web => Lang.T("Web"),
+        Protocol.Serial => "COM",
+        _ => p.ToString(),
+    };
+
+    protected override Task<bool> AcceptAsync()
+    {
+        foreach (var (g, c) in rows) g.Keep = c.SelectedIndex >= g.Members.Count ? -1 : c.SelectedIndex;
+        return Task.FromResult(true);
+    }
 }
 
 /// <summary>A row offered for import; <see cref="Exists"/> rows start unchecked and greyed out.</summary>

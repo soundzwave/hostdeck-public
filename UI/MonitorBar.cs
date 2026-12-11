@@ -9,6 +9,7 @@ sealed class MonitorBar : Control
     const TextFormatFlags Flags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix |
                                   TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+    readonly ToolTip tip = new() { InitialDelay = 400, AutoPopDelay = 20000 };
     HostStats? stats;
     string? message;
 
@@ -41,7 +42,17 @@ sealed class MonitorBar : Control
         stats = value;
         message = null;
         Visible = true;
+        // Where CPU time and memory go (Linux), to compare with top/htop; the same text is not set again
+        // every 5 s, so an open tooltip stays put.
+        var text = value.Detail.Length > 0 ? value.Detail : null;
+        if (tip.GetToolTip(this) != (text ?? "")) tip.SetToolTip(this, text);
         Invalidate();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) tip.Dispose();
+        base.Dispose(disposing);
     }
 
     /// <summary>A dim note instead of the figures ("connecting…", "not available: …").</summary>
@@ -87,7 +98,7 @@ sealed class MonitorBar : Control
             Item("RAM", 100.0 * memUsed / memTotal, $"{Bytes(memUsed)} / {Bytes(memTotal)}");
         if (s.DiskTotal is > 0 and { } diskTotal && s.DiskUsed is { } diskUsed)
             Item(Lang.T("Disk"), 100.0 * diskUsed / diskTotal, $"{Bytes(diskUsed)} / {Bytes(diskTotal)}");
-        if (s.RxRate is { } rx && s.TxRate is { } tx) Item(Lang.T("Net"), null, $"↓ {Bits(rx)}   ↑ {Bits(tx)}");
+        if (s.RxRate is { } rx && s.TxRate is { } tx) Item(Lang.T("Network"), null, $"↓ {Bits(rx)}   ↑ {Bits(tx)}");
         if (s.Uptime is { } up) Item(Lang.T("Uptime"), null, Uptime(up));
 
         // The system on the right, if it fits.

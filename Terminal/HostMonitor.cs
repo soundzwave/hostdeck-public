@@ -21,6 +21,8 @@ sealed record HostStats
     public double? TxRate { get; init; }
     /// <summary>"RouterOS 7.16.1 · RB5009UG+S+" or "Linux".</summary>
     public string System { get; init; } = "";
+    /// <summary>Linux: where the CPU time and memory go (the bar's tooltip), so the figures can be checked against top/htop.</summary>
+    public string Detail { get; init; } = "";
 }
 
 /// <summary>
@@ -34,11 +36,18 @@ sealed class HostMonitor
     public const string DetectCommand = "uname -s";
     const string RouterOsCommand = "/system resource print";
     const string LinuxCommand =
-        "echo '#stat'; head -1 /proc/stat; echo '#mem'; grep -E '^(MemTotal|MemAvailable):' /proc/meminfo; " +
+        "echo '#stat'; head -1 /proc/stat; echo '#mem'; grep -E '^(MemTotal|MemFree|MemAvailable|Buffers|Cached|SReclaimable|Shmem):' /proc/meminfo; " +
         "echo '#up'; cat /proc/uptime; echo '#load'; cat /proc/loadavg; echo '#df'; df -Pk / | tail -1; " +
         "echo '#net'; tail -n +3 /proc/net/dev";
 
-    (long Total, long Idle)? cpuBefore;
+    /// <summary>The previous /proc/stat cpu counters: user nice system idle iowait irq softirq steal.</summary>
+    long[]? cpuBefore;
+    long cpuAt;
+    /// <summary>
+    /// Readings further apart than this (the tab was hidden, polling paused) start over instead of showing the
+    /// average of the whole pause as the current load.
+    /// </summary>
+    const long MaxGapMs = 15_000;
     (long Rx, long Tx, long At)? netBefore;
 
     public HostSystem System { get; set; }
@@ -132,22 +141,39 @@ sealed class HostMonitor
             .Select(x => long.TryParse(x, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? n : -1).Where(n => n >= 0).ToArray();
         static double? Real(string? s) => double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : null;
 
-        // cpu  user nice system idle iowait irq softirq steal guest guest_nice (guest is already in user)
+        // cpu  user nice system idle iowait irq softirq steal guest guest_nice (guest is already in user).
+        // Busy = everything but idle and iowait, as top and htop count it.
         double? cpu = null;
+        var detail = new List<string>();
         if (Lines("stat").FirstOrDefault(l => l.StartsWith("cpu ", StringComparison.Ordinal)) is { } stat &&
-            Numbers(stat[4..]) is { Length: >= 4 } t)
+            Numbers(stat[4..]) is { Length: >= 4 } read)
         {
-            var total = t.Take(8).Sum();
-            var idle = t[3] + (t.Length > 4 ? t[4] : 0);
-            if (cpuBefore is { } b && total > b.Total)
-                cpu = Math.Clamp(100.0 * (1 - (double)(idle - b.Idle) / (total - b.Total)), 0, 100);
-            cpuBefore = (total, idle);
+            var t = read.Take(8).Concat(Enumerable.Repeat(0L, Math.Max(0, 8 - read.Length))).ToArray();
+            if (cpuBefore is { } b && t.Sum() > b.Sum() && nowMs - cpuAt <= MaxGapMs)
+            {
+                var d = t.Zip(b, (now, before) => Math.Max(0, now - before)).ToArray();
+                double span = d.Sum();
+                double Share(params int[] i) => 100.0 * i.Sum(k => d[k]) / span;
+                cpu = Math.Clamp(100 - Share(3, 4), 0, 100);
+                detail.Add($"CPU: user {Share(0, 1):0.#}% · system {Share(2, 5, 6):0.#}% · iowait {Share(4):0.#}% · steal {Share(7):0.#}% · idle {Share(3):0.#}%");
+            }
+            cpuBefore = t;
+            cpuAt = nowMs;
         }
 
         long? Kb(string key) => Lines("mem").FirstOrDefault(l => l.StartsWith(key + ":", StringComparison.Ordinal)) is { } l &&
             Numbers(l[(key.Length + 1)..]) is [var n, ..] ? n * 1024 : null;
         var memTotal = Kb("MemTotal");
         var memAvailable = Kb("MemAvailable");
+        // Used as htop and free count it: total − free − buffers − (cached + reclaimable slab − shared memory).
+        long? memUsed = memTotal - memAvailable;
+        if (memTotal is { } mt && Kb("MemFree") is { } free && Kb("Buffers") is { } buffers && Kb("Cached") is { } cached)
+        {
+            var cache = cached + (Kb("SReclaimable") ?? 0) - (Kb("Shmem") ?? 0);
+            memUsed = Math.Max(0, mt - free - buffers - cache);
+            detail.Add($"RAM: used {Mb(memUsed.Value)} · buffers/cache {Mb(buffers + cache)} · free {Mb(free)}" +
+                       (memAvailable is { } avail ? $" · available {Mb(avail)}" : ""));
+        }
 
         // Filesystem 1024-blocks Used Available Capacity Mounted-on
         long? diskUsed = null, diskTotal = null;
@@ -172,7 +198,7 @@ sealed class HostMonitor
         }
         if (any)
         {
-            if (netBefore is { } b && nowMs > b.At && rxSum >= b.Rx && txSum >= b.Tx)
+            if (netBefore is { } b && nowMs > b.At && nowMs - b.At <= MaxGapMs && rxSum >= b.Rx && txSum >= b.Tx)
             {
                 var seconds = (nowMs - b.At) / 1000.0;
                 rx = (rxSum - b.Rx) / seconds;
@@ -187,7 +213,7 @@ sealed class HostMonitor
             Cpu = cpu,
             Load = Lines("load").FirstOrDefault()?.Split(' ', StringSplitOptions.RemoveEmptyEntries) is { Length: >= 3 } la &&
                    la.Take(3).Select(Real).ToArray() is var loads && loads.All(x => x != null) ? loads.Select(x => x!.Value).ToArray() : null,
-            MemUsed = memTotal - memAvailable,
+            MemUsed = memUsed,
             MemTotal = memTotal,
             DiskUsed = diskUsed,
             DiskTotal = diskTotal,
@@ -195,6 +221,9 @@ sealed class HostMonitor
             RxRate = rx,
             TxRate = tx,
             System = "Linux",
+            Detail = string.Join("\n", detail),
         };
     }
+
+    static string Mb(long bytes) => (bytes / 1048576.0).ToString("0", CultureInfo.InvariantCulture) + " MiB";
 }

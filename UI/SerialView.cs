@@ -60,7 +60,7 @@ sealed partial class SerialView : TerminalView
             Info(ex switch
             {
                 UnauthorizedAccessException => Lang.T("{0} is in use by another program (PuTTY, MobaXterm, another tab).", device.Host),
-                IOException when !present => Lang.T("There is no port {0}: the cable is unplugged or has a different number.", device.Host),
+                IOException when !present => Lang.T("Port {0} not found: the cable is not connected or uses a different number.", device.Host),
                 _ => Lang.T("Could not open {0}: {1}", device.Host, ex.Message),
             }, "error");
             Info(Lang.T("Press Enter to retry."));
@@ -117,7 +117,7 @@ sealed partial class SerialView : TerminalView
         }
         catch (Exception ex)
         {
-            Info(Lang.T("Baud rate {0} was not accepted: {1}", baud, ex.Message), "error");
+            Info(Lang.T("Baud rate {0} not accepted: {1}", baud, ex.Message), "error");
         }
     }
 
@@ -133,7 +133,7 @@ sealed partial class SerialView : TerminalView
         }
         catch (Exception ex)
         {
-            Info(Lang.T("Break was not sent: {0}", ex.Message), "error");
+            Info(Lang.T("Break not sent: {0}", ex.Message), "error");
         }
     }
 

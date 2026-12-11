@@ -19,6 +19,8 @@ sealed class RdpView : UserControl, ITabContent
     bool loggedIn;
     int resizeAttempts;
     TaskCompletionSource? disconnected;
+    /// <summary>The tunnel through the host's jump host, for as long as the connection (and its auto-reconnects) lasts.</summary>
+    JumpLease? via;
 
     public Device Device { get; }
     Device? ITabContent.Device => Device;
@@ -66,6 +68,28 @@ sealed class RdpView : UserControl, ITabContent
         var (user, password) = (login.User, login.Password);
 
         DisposeClient();
+        DisposeTunnel();
+        var port = Device.RdpPort > 0 ? Device.RdpPort : 3389;
+        if (Jump.Of(Device, data) is { } jump)
+        {
+            // The tunnel lives as long as this connection, so the control's own auto-reconnect goes through it too.
+            ShowOverlay(Lang.T("Connecting to {0} via {1}…", Device.Host, jump.Title));
+            try
+            {
+                via = await Jump.ForwardAsync(Device, port, data, this, (text, _) => ShowOverlay(text));
+            }
+            catch (JumpException ex)
+            {
+                ShowOverlay(ex.Message);
+                SetState(TabState.Closed);
+                return;
+            }
+            if (closing || IsDisposed)
+            {
+                DisposeTunnel();
+                return;
+            }
+        }
         loggedIn = false;
         resizeAttempts = 0;
         var client = new RdpClient { Dock = DockStyle.Fill };
@@ -92,7 +116,7 @@ sealed class RdpView : UserControl, ITabContent
             client.CreateControl();
             var ocx = client.Ocx;
             var size = DesktopSize();
-            ocx.Server = Device.Host;
+            ocx.Server = via?.Host ?? Device.Host;
             ocx.UserName = user;
             ocx.ColorDepth = 32;
             ocx.DesktopWidth = size.Width;
@@ -100,7 +124,7 @@ sealed class RdpView : UserControl, ITabContent
             ocx.ConnectingText = Lang.T("Connecting to {0}…", Device.Host);
             ocx.FullScreenTitle = Device.Title;
             var adv = ocx.AdvancedSettings9;
-            adv.RDPPort = Device.RdpPort > 0 ? Device.RdpPort : 3389;
+            adv.RDPPort = via?.Port ?? port;
             adv.EnableCredSspSupport = true;  // NLA
             adv.AuthenticationLevel = 2;      // warn about an untrusted server certificate, like mstsc
             adv.RedirectClipboard = true;
@@ -151,6 +175,13 @@ sealed class RdpView : UserControl, ITabContent
         DisposeClient();
         ShowOverlay(text);
         SetState(TabState.Closed);
+        if (!wasLoggedIn && via != null) ExplainTunnel(via);
+    }
+
+    /// <summary>Never logged in through a tunnel: if the jump host is to blame, say so instead of the RDP error.</summary>
+    async void ExplainTunnel(JumpLease lease)
+    {
+        if (await Jump.DiagnoseAsync(lease) is { } refused && via == lease && rdp == null && !closing) ShowOverlay(refused);
     }
 
     protected override void OnResize(EventArgs e)
@@ -219,11 +250,18 @@ sealed class RdpView : UserControl, ITabContent
         try { client.Dispose(); } catch { }
     }
 
+    void DisposeTunnel()
+    {
+        via?.Dispose();
+        via = null;
+    }
+
     public void Activate() => rdp?.Focus();
 
     public async Task CloseAsync()
     {
         await DisconnectAsync();
+        DisposeTunnel();
         SetState(TabState.Closed);
     }
 
@@ -269,6 +307,7 @@ sealed class RdpView : UserControl, ITabContent
         {
             resizeTimer.Dispose();
             DisposeClient();
+            DisposeTunnel();
         }
         base.Dispose(disposing);
     }

@@ -34,6 +34,7 @@ sealed class MainForm : Form, IShell
         StartPosition = FormStartPosition.CenterScreen;
 
         tabs.Dock = DockStyle.Top;
+        tabs.Animations = data.Settings.Animations;
         tabs.SelectedChanged += (_, _) => ShowSelected();
         tabs.CloseRequested += CloseTab;
         tabs.MenuRequested += ShowTabMenu;
@@ -124,6 +125,15 @@ sealed class MainForm : Form, IShell
             home.Toast(Lang.T("Vault created; the saved passwords were moved into it."), "ok");
         mobaDelay.Tick += (_, _) => SyncMoba(report: false);
         StartMobaSync();
+        Sync.SyncService.Applied += settings =>
+        {
+            home.SendState();
+            if (settings) SettingsChanged();
+            tabs.Invalidate(); // a renamed host renames its tabs
+        };
+        Sync.SyncService.StatusChanged += home.SendState;
+        Sync.SyncService.Start(this);
+        _ = Task.Run(ShortcutIcons.Repair); // shortcuts left with an icon an earlier installer has deleted
         home.SendState();
         if (data.Settings.CheckUpdates)
         {
@@ -151,8 +161,29 @@ sealed class MainForm : Form, IShell
             case Protocol.Serial: OpenSerial(d); break;
             case Protocol.Sftp: OpenSftp(d); break;
             case Protocol.Web: OpenWeb(d, null); break;
+            case Protocol.Diag: OpenDiag(d); break;
             default: AddTerminal(new SshView(d, data), Theme.Ssh); break;
         }
+    }
+
+    void OpenDiag(Device d)
+    {
+        var view = new DiagView(d, data);
+        view.CommandRequested += Command;
+        AddTab(view, Theme.Diag);
+    }
+
+    /// <summary>The servers belong to one tab: an open one is shown instead of a second.</summary>
+    void OpenServers()
+    {
+        if (tabs.Tabs.FirstOrDefault(t => t.Content is ServersView) is { } open)
+        {
+            tabs.Select(open);
+            return;
+        }
+        var view = new ServersView(data);
+        view.CommandRequested += Command;
+        AddTab(view, Theme.Servers);
     }
 
     void OpenWeb(Device d, string? url)
@@ -226,6 +257,7 @@ sealed class MainForm : Form, IShell
             case "closeTab": if (tabs.Selected is { Pinned: false } t) CloseTab(t); break;
             case "multiexec": ToggleMultiExec(); break;
             case "newShell": OpenShell(""); break;
+            case "servers": OpenServers(); break;
             case "sidebar": ToggleSidebar(); break;
             case "snippets":
                 ShowHome();
@@ -233,6 +265,9 @@ sealed class MainForm : Form, IShell
                 break;
             case "updateCheck": _ = CheckUpdatesAsync(report: true); break;
             case "updateInstall": InstallUpdate(); break;
+            case "report": ProblemReport.Open(); break;
+            case "errorLog": OpenPath(ProblemReport.ErrorLog); break;
+            case "restart": Application.Restart(); break; // a new language is read at start
         }
     }
 
@@ -242,13 +277,16 @@ sealed class MainForm : Form, IShell
         {
             case "winbox": ImportAddressBook(); break;
             case "moba": ImportMobaXterm(); break;
+            case "putty" or "rdm" or "csv": ImportSessions(what); break;
             case "mobasync": SyncMoba(report: true); break;
             case "capture": CaptureWindows(); break;
+            case "duplicates": FindDuplicates(); break;
         }
     }
 
     public void SettingsChanged()
     {
+        tabs.Animations = data.Settings.Animations;
         foreach (var t in tabs.Tabs)
             if (t.Content is TerminalView terminal) terminal.ApplySettings();
         var moba = (data.Settings.MobaAutoImport, data.Settings.MobaPath);
@@ -307,7 +345,7 @@ sealed class MainForm : Form, IShell
                 home.SendState();
             }
             if (added + updated > 0 || report)
-                home.Toast(added + updated > 0 ? Lang.T("MobaXterm: {0} hosts added, {1} updated.", added, updated) : Lang.T("MobaXterm: no changes."), "ok");
+                home.Toast(added + updated > 0 ? Lang.T("MobaXterm hosts: {0} added, {1} updated.", added, updated) : Lang.T("MobaXterm: no changes."), "ok");
         }
         catch (IOException)
         {
@@ -381,7 +419,7 @@ sealed class MainForm : Form, IShell
         // Without a known password WinBox opens its own login window with the address filled in.
         var login = await Credentials.ResolveAsync(device, data, this, ask: false, prompt: false);
         var user = login?.User is { Length: > 0 } u && login.Password != null ? u : null;
-        AddTab(new WinBoxView(exe, device, user, user != null ? login!.Password : null), Theme.WinBox);
+        AddTab(new WinBoxView(exe, device, user, user != null ? login!.Password : null, data), Theme.WinBox);
     }
 
     void CaptureWindows()
@@ -493,6 +531,14 @@ sealed class MainForm : Form, IShell
                 menu.Items.Add(Lang.T("Duplicate tab"), null, (_, _) => Open(ssh.Host, Protocol.Ssh));
                 menu.Items.Add(Lang.T("Files (SFTP)"), null, (_, _) => Open(ssh.Host, Protocol.Sftp));
                 menu.Items.Add(Lang.T("Open in WinBox"), null, (_, _) => OpenWinBox(ssh.Host));
+                menu.Items.Add(Lang.T("Ping, traceroute, ports"), null, (_, _) => Open(ssh.Host, Protocol.Diag));
+                break;
+            case DiagView diag:
+                menu.Items.Add(Lang.T("Connect"), null, (_, _) => Open(diag.Device, null));
+                menu.Items.Add(Lang.T("Open SSH"), null, (_, _) => Open(diag.Device, Protocol.Ssh));
+                break;
+            case ServersView servers:
+                menu.Items.Add(Lang.T("Open folder"), null, (_, _) => servers.OpenFolder());
                 break;
             case BrowserView browser:
                 menu.Items.Add(Lang.T("Refresh") + "\tF5", null, (_, _) => browser.Reload());
@@ -612,13 +658,14 @@ sealed class MainForm : Form, IShell
             menu.Items.Add(shell.Title, null, (_, _) => AddTerminal(new LocalShellView(shell, data), Theme.Shell));
         menu.Items.Add(new ToolStripSeparator());
         // Console cable: saved hosts for the port keep their speed, otherwise 9600 8N1.
-        var com = new ToolStripMenuItem(Lang.T("Serial port"));
+        var com = new ToolStripMenuItem(Lang.T("COM port"));
         var ports = Terminal.SerialPorts.List();
         foreach (var p in ports)
             com.DropDownItems.Add(p.Description.Length > 0 ? $"{p.Name}\t{p.Description}" : p.Name, null, (_, _) => QuickConnect(p.Name, Protocol.Serial));
         if (ports.Count == 0) com.DropDownItems.Add(new ToolStripMenuItem(Lang.T("No ports — connect a cable")) { Enabled = false });
         Theme.StyleDropDown(com);
         menu.Items.Add(com);
+        menu.Items.Add(Lang.T("TFTP / HTTP server"), null, (_, _) => OpenServers());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Lang.T("New host…") + "\tCtrl+N", null, (_, _) =>
         {
@@ -639,6 +686,15 @@ sealed class MainForm : Form, IShell
     {
         var menu = new ContextMenuStrip { Renderer = Theme.Renderer, ForeColor = Theme.Text, BackColor = Theme.Panel, Padding = new Padding(4) };
         menu.Closed += (_, _) => menu.BeginInvoke(menu.Dispose);
+        // "Close\tCtrl+F4": a ToolStrip does not split at the tab, so the shortcut goes to the right-hand column.
+        menu.ItemAdded += (_, e) =>
+        {
+            if (e.Item is ToolStripMenuItem { Text: { } text } item && text.IndexOf('\t') is var i and >= 0)
+            {
+                item.ShortcutKeyDisplayString = text[(i + 1)..];
+                item.Text = text[..i];
+            }
+        };
         return menu;
     }
 
@@ -711,37 +767,51 @@ sealed class MainForm : Form, IShell
         var rows = entries
             .Select(e => new ImportRow(e, [e.Note ?? "", e.Group ?? "", e.Host, e.Login ?? ""], existing.Contains(Target.Parse(e.Host).Host)))
             .ToList();
-        using var dlg = new ImportDialog(Lang.T("Import from the WinBox address book"), path, [Lang.T("Name"), Lang.T("Group"), Lang.T("Address"), Lang.T("User")], rows,
-            Lang.T("Grey rows are addresses already in the list. Passwords go into the encrypted vault; identical logins with passwords become shared accounts."),
+        var dlg = new ImportDialog(Lang.T("Import from the WinBox address book"), path,
+            [Lang.T("Name"), Lang.T("Group"), Lang.T("Address"), Lang.T("User")], rows,
+            Lang.T("Grey rows are addresses already in the list: check them and Hostdeck offers to merge them with the existing hosts or keep them alongside. Passwords go into the encrypted vault; identical logins with passwords become shared accounts."),
             passwordOption: Lang.T("Import saved passwords"));
-        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        List<AddressEntry> selected;
+        bool withPasswords;
+        using (dlg)
+        {
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            selected = dlg.Selected.Cast<AddressEntry>().ToList();
+            withPasswords = dlg.WithPasswords;
+        }
 
-        var secrets = new List<(Device, string, string)>();
-        var added = 0;
-        foreach (var e in dlg.Selected.Cast<AddressEntry>())
+        var candidates = selected.Select(e =>
         {
             var (_, host, port) = Target.Parse(e.Host);
-            var device = new Device
+            return new HostMerge.Member
             {
-                Host = host,
-                WinBoxPort = port ?? 8291,
-                Name = string.IsNullOrWhiteSpace(e.Note) ? "" : e.Note.Trim(),
-                Group = e.Group?.Trim() ?? "",
-                Kind = DeviceKind.MikroTik,
-                User = e.Login ?? "",
+                Device = new Device
+                {
+                    Host = host,
+                    WinBoxPort = port ?? 8291,
+                    Name = string.IsNullOrWhiteSpace(e.Note) ? "" : e.Note.Trim(),
+                    Group = e.Group?.Trim() ?? "",
+                    Kind = DeviceKind.MikroTik,
+                    User = e.Login ?? "",
+                },
+                Password = withPasswords && !string.IsNullOrEmpty(e.Password) ? e.Password : null,
             };
-            data.Devices.Add(device);
-            if (dlg.WithPasswords && !string.IsNullOrEmpty(e.Password)) secrets.Add((device, e.Login ?? "", e.Password));
-            added++;
-        }
-        Store.Save();
-        var message = Lang.T("Hosts imported: {0}.", added);
-        if (secrets.Count > 0)
+        }).ToList();
+        if (await AddImportedAsync(candidates) is not { } result) return;
+        await ReportImportAsync(result);
+    }
+
+    /// <summary>Passwords that came with an import go to the vault (opened or created for them); a toast says what was done.</summary>
+    async Task ReportImportAsync(HostMerge.Result result)
+    {
+        var message = MergeSummary(result);
+        if (result.Passwords.Count > 0)
         {
             if (await VaultUi.EnsureUnlockedAsync(this, create: true))
             {
-                Keychain.Absorb(data, secrets);
-                message += " " + Lang.T("Passwords ({0}) moved to the vault.", secrets.Count);
+                Keychain.Absorb(data, result.Passwords);
+                Store.Save();
+                message += " " + Lang.T("Passwords ({0}) moved to the vault.", result.Passwords.Count);
             }
             else message += " " + Lang.T("Passwords not imported: the vault is not unlocked.");
         }
@@ -749,9 +819,59 @@ sealed class MainForm : Form, IShell
         home.Toast(message, "ok");
     }
 
-    void ImportMobaXterm()
+    /// <summary>
+    /// Adds imported hosts. Addresses already in the list or repeated in the import go through
+    /// <see cref="MergeDialog"/> first: one host completed from the others, or all of them. Null — cancelled, nothing added.
+    /// </summary>
+    async Task<HostMerge.Result?> AddImportedAsync(List<HostMerge.Member> candidates)
     {
-        var path = MobaXterm.DefaultFile();
+        var groups = HostMerge.Find(data, candidates);
+        if (groups.Count > 0)
+            using (var dlg = new MergeDialog(groups, import: true))
+                if (dlg.ShowDialog(this) != DialogResult.OK) return null;
+        return await ApplyMergeAsync(candidates, groups);
+    }
+
+    async Task<HostMerge.Result> ApplyMergeAsync(List<HostMerge.Member> candidates, List<HostMerge.Group> groups)
+    {
+        // Folding away a host with a password moves or deletes that password: the vault has to be open.
+        var vaultOpen = Vault.IsUnlocked || HostMerge.NeedsVault(groups) && await VaultUi.EnsureUnlockedAsync(this);
+        var result = HostMerge.Apply(data, candidates, groups, vaultOpen);
+        Store.Save();
+        return result;
+    }
+
+    static string MergeSummary(HostMerge.Result r)
+    {
+        var text = Lang.T("Hosts added: {0}.", r.Added);
+        if (r.Merged > 0) text += " " + Lang.T("Merged into other hosts: {0}.", r.Merged);
+        if (r.Removed > 0) text += " " + Lang.T("Duplicates removed from the list: {0}.", r.Removed);
+        if (r.Kept > 0) text += " " + Lang.T("Hosts with passwords not merged — the vault is locked: {0}.", r.Kept);
+        return text;
+    }
+
+    /// <summary>Settings → Import / the hosts tab's import menu: hosts in the list that share an address.</summary>
+    async void FindDuplicates()
+    {
+        var groups = HostMerge.FindInList(data);
+        if (groups.Count == 0)
+        {
+            home.Toast(Lang.T("No hosts share an address."), "ok");
+            return;
+        }
+        using (var dlg = new MergeDialog(groups, import: false))
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        var result = await ApplyMergeAsync([], groups);
+        home.SendState();
+        var text = Lang.T("Merged: {0}, removed from the list: {1}.", result.Merged, result.Removed);
+        if (result.Kept > 0) text += " " + Lang.T("Hosts with passwords not merged — the vault is locked: {0}.", result.Kept);
+        home.Toast(text, "ok");
+    }
+
+    async void ImportMobaXterm()
+    {
+        // The file chosen in Settings → Import (the one auto-import reads), else MobaXterm's own.
+        var path = File.Exists(data.Settings.MobaPath) ? data.Settings.MobaPath : MobaXterm.DefaultFile();
         while (true)
         {
             if (path == null)
@@ -790,32 +910,170 @@ sealed class MainForm : Form, IShell
                 rows.Add(new ImportRow(s, [s.Name, s.Folder.Length > 0 ? s.Folder : "MobaXterm", type, s.Port > 0 ? $"{s.Host}:{s.Port}" : s.Host, s.User], exists));
             }
 
-            var hint = Lang.T("Logins from the credentials saved in MobaXterm are filled in, passwords are not (they are encrypted with the MobaXterm master password): " +
-                              "without a password the default account is used, or Hostdeck asks when connecting. " +
-                              "Sessions without a folder go into the “MobaXterm” group. Grey rows are addresses that already exist.");
+            var hint = Lang.T("Logins from MobaXterm’s saved credentials are filled in, passwords are not (they are encrypted with MobaXterm’s master password): " +
+                              "without a password the default account is used or Hostdeck asks when connecting. " +
+                              "Sessions without a folder go to the “MobaXterm” group. Grey rows are addresses already in the list: " +
+                              "check them and Hostdeck offers to merge them with the existing hosts or keep them alongside. " +
+                              "Several sessions to one address (SSH and RDP, say) can become one host.");
             if (skipped > 0) hint += " " + Lang.T("Sessions of other types skipped (SFTP, Serial…): {0}.", skipped);
-            using var dlg = new ImportDialog(Lang.T("Import MobaXterm sessions"), path, [Lang.T("Name"), Lang.T("Folder"), Lang.T("Type"), Lang.T("Address"), Lang.T("User")], rows,
-                hint, allowOtherFile: true);
-            var result = dlg.ShowDialog(this);
-            if (result == ImportDialog.OtherFile)
+            List<MobaSession> selected;
+            using (var dlg = new ImportDialog(Lang.T("Import MobaXterm sessions"), path,
+                       [Lang.T("Name"), Lang.T("Folder"), Lang.T("Type"), Lang.T("Address"), Lang.T("User")], rows,
+                       hint, allowOtherFile: true))
             {
-                path = null;
-                continue;
+                var answer = dlg.ShowDialog(this);
+                if (answer == ImportDialog.OtherFile)
+                {
+                    path = null;
+                    continue;
+                }
+                if (answer != DialogResult.OK) return;
+                selected = dlg.Selected.Cast<MobaSession>().ToList();
             }
-            if (result != DialogResult.OK) return;
 
-            var added = 0;
-            foreach (var s in dlg.Selected.Cast<MobaSession>())
-            {
-                data.Devices.Add(MobaSync.ToDevice(s));
-                data.Settings.IgnoredOrigins.Remove(MobaSync.Key(s));
-                added++;
-            }
+            var candidates = selected.Select(s => new HostMerge.Member { Device = MobaSync.ToDevice(s) }).ToList();
+            if (await AddImportedAsync(candidates) is not { } result) return;
+            // Imported again by hand: no longer "deleted here" for auto-import, unless folded into another host just now.
+            var folded = data.Settings.IgnoredOrigins;
+            foreach (var c in candidates)
+                if (data.Devices.Contains(c.Device) || data.Devices.Any(d => d.Origin == c.Device.Origin)) folded.Remove(c.Device.Origin!);
             Store.Save();
             home.SendState();
-            home.Toast(Lang.T("MobaXterm sessions imported: {0}.", added), "ok");
+            home.Toast(MergeSummary(result), "ok");
             return;
         }
+    }
+
+    /// <summary>
+    /// PuTTY (its sessions in the registry, or a .reg export), Remote Desktop Manager (its local data source,
+    /// or an .rdm export / another Connections.db) and CSV tables. Another file can be picked from the list.
+    /// </summary>
+    async void ImportSessions(string what)
+    {
+        var path = what switch
+        {
+            "putty" => Putty.HasRegistrySessions() ? Putty.RegistryPlace : null,
+            "rdm" => RemoteDesktopManager.DefaultFile(),
+            _ => null,
+        };
+        while (true)
+        {
+            if (path == null)
+            {
+                using var ofd = new OpenFileDialog
+                {
+                    Title = what switch
+                    {
+                        "putty" => Lang.T("PuTTY sessions: registry export (.reg)"),
+                        "rdm" => Lang.T("Remote Desktop Manager entries"),
+                        _ => Lang.T("Host table (CSV)"),
+                    },
+                    Filter = what switch
+                    {
+                        "putty" => Lang.T("Registry export") + " (*.reg)|*.reg",
+                        "rdm" => "Remote Desktop Manager (*.rdm, Connections.db)|*.rdm;*.db",
+                        _ => "CSV (*.csv, *.txt)|*.csv;*.txt",
+                    } + "|" + Lang.T("All files") + "|*.*",
+                };
+                if (ofd.ShowDialog(this) != DialogResult.OK) return;
+                path = ofd.FileName;
+            }
+
+            List<HostMerge.Member> hosts;
+            int skipped;
+            try
+            {
+                (hosts, skipped) = what switch
+                {
+                    "putty" => Members(path == Putty.RegistryPlace ? Putty.ReadRegistry() : Putty.ReadFile(path)),
+                    "rdm" => Members(RemoteDesktopManager.Read(path)),
+                    _ => Csv.Read(path),
+                };
+            }
+            catch (Exception ex)
+            {
+                home.Toast(ex.Message, "error");
+                return;
+            }
+            if (hosts.Count == 0)
+            {
+                home.Toast(skipped > 0
+                    ? Lang.T("No sessions Hostdeck can open in {0}. Other entries skipped: {1}.", path, skipped)
+                    : Lang.T("No sessions found: {0}.", path));
+                return;
+            }
+
+            // Already present: imported before, any host with this address, or an earlier entry with the same address, type and login.
+            var known = data.Devices.Select(d => d.Host).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var origins = data.Devices.Select(d => d.Origin).OfType<string>().ToHashSet();
+            var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var rows = new List<ImportRow>();
+            foreach (var m in hosts)
+            {
+                var d = m.Device;
+                var exists = (d.Origin != null && origins.Contains(d.Origin)) | known.Contains(d.Host) | !taken.Add($"{d.Host}|{d.Protocol}|{d.User}");
+                rows.Add(new ImportRow(m, [d.Title, d.Group, TypeName(d.Protocol), Address(d), d.User], exists));
+            }
+
+            var hint = what switch
+            {
+                "putty" => Lang.T("SSH, Telnet and COM port sessions go to the “PuTTY” group. PuTTY keeps no passwords: the default credential is used, or Hostdeck asks when connecting. .ppk keys are linked if the file is on this computer."),
+                "rdm" => Lang.T("Remote Desktop Manager folders are kept; entries outside folders go to the “Remote Desktop Manager” group. Passwords are not imported (RDM encrypts them): the default credential is used, or Hostdeck asks when connecting. Logins like [name] left by an import from MobaXterm are taken from MobaXterm's saved credentials, if they are here."),
+                _ => Lang.T("Columns are named by the first row, in any order: name, host, port, protocol, user, password, group, notes, kind, key (Russian names work too). A file without such a row is read as a list of addresses. Protocol: ssh, telnet, rdp, vnc, winbox, web, serial; empty means by device kind. Passwords go to the encrypted vault."),
+            };
+            hint += " " + Lang.T("Grey rows are addresses that are already in the list: tick them and Hostdeck will offer to merge them with the existing hosts or keep them side by side.");
+            if (skipped > 0)
+                hint += " " + (what == "csv"
+                    ? Lang.T("Rows skipped (no address or another protocol): {0}.", skipped)
+                    : Lang.T("Entries of other types skipped: {0}.", skipped));
+
+            List<HostMerge.Member> selected;
+            using (var dlg = new ImportDialog(what switch
+                       {
+                           "putty" => Lang.T("Import PuTTY sessions"),
+                           "rdm" => Lang.T("Import from Remote Desktop Manager"),
+                           _ => Lang.T("Import from CSV"),
+                       }, path,
+                       [Lang.T("Name"), Lang.T("Folder"), Lang.T("Type"), Lang.T("Address"), Lang.T("User")], rows,
+                       hint, passwordOption: hosts.Any(m => m.Password != null) ? Lang.T("Import passwords from the file") : null,
+                       allowOtherFile: true))
+            {
+                var answer = dlg.ShowDialog(this);
+                if (answer == ImportDialog.OtherFile)
+                {
+                    path = null;
+                    continue;
+                }
+                if (answer != DialogResult.OK) return;
+                selected = dlg.Selected.Cast<HostMerge.Member>()
+                    .Select(m => dlg.WithPasswords ? m : new HostMerge.Member { Device = m.Device })
+                    .ToList();
+            }
+
+            if (await AddImportedAsync(selected) is not { } result) return;
+            await ReportImportAsync(result);
+            return;
+        }
+
+        static (List<HostMerge.Member>, int) Members((List<Device> Hosts, int Skipped) read) =>
+            (read.Hosts.Select(d => new HostMerge.Member { Device = d }).ToList(), read.Skipped);
+
+        static string TypeName(Protocol p) => p switch
+        {
+            Protocol.Auto => Lang.T("Auto"),
+            Protocol.Ssh => "SSH",
+            Protocol.Rdp => "RDP",
+            Protocol.Vnc => "VNC",
+            Protocol.Web => Lang.T("Web"),
+            Protocol.Serial => "COM",
+            _ => p.ToString(),
+        };
+
+        // A port shows only when it is not the protocol's usual one; a COM port shows its speed.
+        static string Address(Device d) =>
+            d.Protocol == Protocol.Serial ? $"{d.Host} {d.BaudRate} {d.SerialFormat}"
+            : d.PortFor(d.Protocol) == new Device().PortFor(d.Protocol) ? d.Host
+            : d.Host.Contains(':') ? $"[{d.Host}]:{d.PortFor(d.Protocol)}" : $"{d.Host}:{d.PortFor(d.Protocol)}";
     }
 
     /// <summary>A saved device for "user@host:port" when it matches, otherwise a temporary one (not added to the list).</summary>
@@ -901,7 +1159,7 @@ sealed class MainForm : Form, IShell
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
-    /// <summary>Hostdeck.exe [--ssh|--sftp|--winbox|--rdp|--vnc|--telnet user@host:port]… [--web host[:port]|URL]… [--serial COM3[:115200]]… [--key file] [--shell cmd|powershell|pwsh] [--capture]</summary>
+    /// <summary>Hostdeck.exe [--ssh|--sftp|--winbox|--rdp|--vnc|--telnet user@host:port]… [--web host[:port]|URL]… [--serial COM3[:115200]]… [--key file] [--shell cmd|powershell|pwsh] [--servers] [--capture]</summary>
     void HandleArgs()
     {
         string? key = null;
@@ -914,6 +1172,11 @@ sealed class MainForm : Form, IShell
             if (a == "--capture")
             {
                 foreach (var w in WinBoxWindows.Enumerate()) AddTab(new WinBoxView(w), Theme.WinBox);
+                continue;
+            }
+            if (a == "--servers")
+            {
+                OpenServers();
                 continue;
             }
             if (a == "--shell" && i + 1 < startupArgs.Length)
@@ -931,6 +1194,7 @@ sealed class MainForm : Form, IShell
                 "--serial" => Protocol.Serial,
                 "--sftp" => Protocol.Sftp,
                 "--web" => Protocol.Web,
+                "--ping" => Protocol.Diag,
                 _ => null,
             };
             if (protocol is not { } p || i + 1 >= startupArgs.Length) continue;
@@ -965,6 +1229,7 @@ sealed class MainForm : Form, IShell
         SaveTabs();
         SaveLayout();
         await Task.WhenAll(sessions.Select(t => t.Content.CloseAsync()));
+        Sync.SyncService.Flush(); // changes of the last seconds, while the vault is still open
         Vault.Lock();
         closingConfirmed = true;
         Close();
@@ -986,6 +1251,7 @@ sealed class MainForm : Form, IShell
                 VncView v => ForDevice(v.Device, Protocol.Vnc),
                 SftpView v => ForDevice(v.Device, Protocol.Sftp),
                 BrowserView v => ForDevice(v.Device, Protocol.Web),
+                DiagView v => ForDevice(v.Device, Protocol.Diag),
                 WinBoxView { Device: { } d } => ForDevice(d, Protocol.WinBox),
                 _ => null, // captured WinBox windows belong to their own process
             };

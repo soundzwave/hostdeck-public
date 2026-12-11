@@ -1,5 +1,6 @@
-# A tag vX.Y.Z[-label] builds the MSI and publishes a GitHub release: the CHANGELOG section of that version
-# becomes the notes, followed by "SHA256: <hex>", which the in-app updater checks before installing.
+# A tag vX.Y.Z[-label] runs the tests, builds the MSI and publishes a GitHub release: the CHANGELOG section of that
+# version becomes the notes, followed by "SHA256: <hex>", which the in-app updater checks before installing.
+# A failed test means no release.
 name: Release
 
 on:
@@ -19,6 +20,10 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+
+      - name: Test
+        shell: pwsh
+        run: dotnet test tests/Hostdeck.Tests/Hostdeck.Tests.csproj -c Release -nologo
 
       - name: Build MSI
         shell: pwsh

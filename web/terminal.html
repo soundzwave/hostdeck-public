@@ -7,6 +7,10 @@
   html, body { margin: 0; height: 100%; background: #16181d; overflow: hidden; }
   #term { position: absolute; top: 6px; left: 8px; right: 0; bottom: 0; }
   .xterm .xterm-viewport { scrollbar-width: thin; scrollbar-color: #4a4d53 transparent; }
+  /* Background picture: shows through the terminal's transparent default colour, dimmed by the page colour. */
+  #bg { position: absolute; inset: 0; display: none; pointer-events: none; background-position: center; }
+  body.with-bg #bg { display: block; }
+  body.with-bg .xterm .xterm-viewport { background-color: transparent; }
   /* Ctrl+Shift+S: snippet picker */
   #snip { position: absolute; z-index: 10; top: 10px; left: 50%; transform: translateX(-50%); width: min(560px, calc(100% - 40px));
     background: #1f232b; border: 1px solid #2f3540; border-radius: 10px; box-shadow: 0 12px 40px rgba(0, 0, 0, .5);
@@ -39,6 +43,7 @@
 </style>
 </head>
 <body>
+<div id="bg"></div>
 <div id="term"></div>
 <div id="find" class="hidden">
   <input id="find-q" autocomplete="off" spellcheck="false" placeholder="Find in output" data-t-placeholder="Find in output">

@@ -5,8 +5,8 @@
     WiX 5 on purpose: v6+ require accepting the Open Source Maintenance Fee terms.
   -->
   <PropertyGroup>
-    <ProductVersion>0.1.0</ProductVersion>
-    <VersionLabel>0.1.0-beta</VersionLabel>
+    <ProductVersion>0.2.0</ProductVersion>
+    <VersionLabel>0.2.0-beta</VersionLabel>
     <OutputName>Hostdeck-$(VersionLabel)-x64</OutputName>
     <InstallerPlatform>x64</InstallerPlatform>
     <Cultures>en-US</Cultures>

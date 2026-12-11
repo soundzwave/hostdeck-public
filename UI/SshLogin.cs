@@ -9,8 +9,11 @@ static class SshLogin
 {
     public static int Port(Device d) => d.SshPort > 0 ? d.SshPort : 22;
 
-    /// <summary>Key, password and keyboard-interactive (Cisco) methods for <paramref name="login"/>.</summary>
-    public static ConnectionInfo ConnectionInfo(Device device, Login login)
+    /// <summary>
+    /// Key, password and keyboard-interactive (Cisco) methods for <paramref name="login"/>. Through a jump host
+    /// the connection goes to the forwarded local port (<paramref name="via"/>); the host key is still the device's.
+    /// </summary>
+    public static ConnectionInfo ConnectionInfo(Device device, Login login, JumpLease? via = null)
     {
         var methods = new List<AuthenticationMethod>();
         if (login.PrivateKey != null)
@@ -30,7 +33,7 @@ static class SshLogin
             methods.Add(ki);
         }
         if (methods.Count == 0) methods.Add(new NoneAuthenticationMethod(login.User));
-        return new ConnectionInfo(device.Host, Port(device), login.User, methods.ToArray()) { Timeout = TimeSpan.FromSeconds(15) };
+        return new ConnectionInfo(via?.Host ?? device.Host, via?.Port ?? Port(device), login.User, methods.ToArray()) { Timeout = TimeSpan.FromSeconds(15) };
     }
 
     static PrivateKeyFile LoadKey(string key, string? passphrase)
@@ -58,8 +61,9 @@ static class SshLogin
         if (known == value) return true;
 
         var answer = MessageBox.Show(owner,
-            Lang.T("The host key of {0}:{1} has changed!\n\nOld:  {2}\nNew:  {3}\n\nThis happens after a device is reset or replaced, but it can also mean a man-in-the-middle attack (MITM).\nTrust the new key and connect?",
-                device.Host, port, known, value),
+            Lang.T("The host key of {0}:{1} has changed!\n\nOld:  {2}\nNew:  {3}\n\n" +
+                   "This happens after a device is reset or replaced, but it can also mean a man-in-the-middle attack (MITM).\n" +
+                   "Trust the new key and connect?", device.Host, port, known, value),
             Lang.T("Hostdeck — host key changed"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
         if (answer != DialogResult.Yes)
         {

@@ -30,10 +30,13 @@
       <Files Include="$(PublishDir)\**" />
     </ComponentGroup>
 
+    <!-- The shortcuts take their icon from Hostdeck.exe. An Icon="…" here would point them at a copy under
+         %APPDATA%\Microsoft\Installer\{ProductCode}\, which every update (a new product code) deletes: a shortcut
+         pinned to the taskbar, which the installer never recreates, then shows a blank page. -->
     <StandardDirectory Id="ProgramMenuFolder">
       <Component Id="StartMenuShortcut">
         <Shortcut Id="StartMenuShortcut" Name="Hostdeck" Description="SSH, WinBox, RDP, VNC and terminals in tabs"
-                  Target="[INSTALLFOLDER]Hostdeck.exe" WorkingDirectory="INSTALLFOLDER" Icon="HostdeckIcon" />
+                  Target="[INSTALLFOLDER]Hostdeck.exe" WorkingDirectory="INSTALLFOLDER" />
         <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
         <RegistryValue Root="HKCU" Key="Software\Hostdeck\Installer" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
       </Component>
@@ -42,7 +45,7 @@
     <StandardDirectory Id="DesktopFolder">
       <Component Id="DesktopShortcut">
         <Shortcut Id="DesktopShortcut" Name="Hostdeck" Description="SSH, WinBox, RDP, VNC and terminals in tabs"
-                  Target="[INSTALLFOLDER]Hostdeck.exe" WorkingDirectory="INSTALLFOLDER" Icon="HostdeckIcon" />
+                  Target="[INSTALLFOLDER]Hostdeck.exe" WorkingDirectory="INSTALLFOLDER" />
         <RegistryValue Root="HKCU" Key="Software\Hostdeck\Installer" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </StandardDirectory>

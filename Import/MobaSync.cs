@@ -44,8 +44,9 @@ static class MobaSync
     {
         var linked = data.Devices.Where(d => d.Origin?.StartsWith(Prefix, StringComparison.Ordinal) == true)
             .GroupBy(d => d.Origin!).ToDictionary(g => g.Key, g => g.First());
-        // A session whose address is already covered by a host from elsewhere (WinBox, manual) is not duplicated.
-        var otherHosts = data.Devices.Where(d => d.Origin == null).Select(d => d.Host).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // A session whose address already has a host (from anywhere: by hand, WinBox, another session,
+        // e.g. SSH and RDP to one server) is not duplicated; a manual import offers to merge such addresses instead.
+        var taken = data.Devices.Select(d => d.Host).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var seen = new HashSet<string>();
         int added = 0, updated = 0;
 
@@ -63,7 +64,7 @@ static class MobaSync
                 updated++;
                 continue;
             }
-            if (data.Settings.IgnoredOrigins.Contains(key) || otherHosts.Contains(s.Host)) continue;
+            if (data.Settings.IgnoredOrigins.Contains(key) || !taken.Add(s.Host)) continue;
             data.Devices.Add(ToDevice(s));
             added++;
         }

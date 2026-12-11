@@ -26,12 +26,28 @@ static class Vault
     const int Iterations = 600_000;
     static readonly byte[] KeyContext = "Hostdeck vault key v1"u8.ToArray();
     static readonly byte[] DataContext = "Hostdeck vault data v1"u8.ToArray();
+    static readonly byte[] SyncContext = "Hostdeck sync secret v1"u8.ToArray();
 
-    sealed class Sealed
+    public sealed class Sealed
     {
         public string Nonce { get; set; } = "";
         public string Cipher { get; set; } = "";
         public string Tag { get; set; } = "";
+    }
+
+    /// <summary>
+    /// What another computer needs to open the same vault (Sync/SyncService: vault-key.json in the sync folder):
+    /// the vault key wrapped by the master password. Never the key itself, never Windows Hello's wrap.
+    /// </summary>
+    public sealed class Share
+    {
+        public string Id { get; set; } = "";
+        public string Salt { get; set; } = "";
+        public int Iterations { get; set; }
+        public Sealed PasswordKey { get; set; } = new();
+
+        /// <summary>Changes when the master password does.</summary>
+        public string Stamp() => Salt + "/" + PasswordKey.Cipher;
     }
 
     sealed class VaultFile
@@ -201,6 +217,122 @@ static class Vault
             WriteFile(f);
         }
         await WindowsHello.DeleteKeyAsync(f.Id);
+        Changed?.Invoke();
+    }
+
+    // ── sharing with other computers (Sync/SyncService) ──
+
+    /// <summary>The local vault's master-password wrap, for the sync folder; null without a vault.</summary>
+    public static Share? ExportShare()
+    {
+        var f = Header();
+        return f == null ? null : new Share { Id = f.Id, Salt = f.Salt, Iterations = f.Iterations, PasswordKey = f.PasswordKey };
+    }
+
+    /// <summary>The master password was changed on another computer: the same vault key under a new wrap.</summary>
+    public static void AdoptShare(Share share)
+    {
+        lock (Sync)
+        {
+            var f = Header();
+            if (f == null || f.Id != share.Id) return;
+            f.Salt = share.Salt;
+            f.Iterations = share.Iterations;
+            f.PasswordKey = share.PasswordKey;
+            WriteFile(f);
+        }
+    }
+
+    /// <summary>
+    /// Opens the shared vault with its master password and makes it this computer's vault. Secrets stored here so
+    /// far move into it (a local vault must be unlocked first); Windows Hello has to be turned on again, since its
+    /// key belongs to the old vault. False — wrong password.
+    /// </summary>
+    public static async Task<bool> JoinShareAsync(Share share, string password)
+    {
+        if (Exists && key == null) throw new InvalidOperationException(Lang.T("The vault is locked."));
+        var kek = await Task.Run(() => Derive(password, Convert.FromBase64String(share.Salt), share.Iterations));
+        var sharedKey = Unseal(kek, share.PasswordKey, Context(KeyContext, share.Id));
+        CryptographicOperations.ZeroMemory(kek);
+        if (sharedKey == null) return false;
+        var oldHello = Header() is { HelloKey: not null } old ? old.Id : null;
+        lock (Sync)
+        {
+            if (key != null) CryptographicOperations.ZeroMemory(key);
+            file = new VaultFile { Id = share.Id, Salt = share.Salt, Iterations = share.Iterations, PasswordKey = share.PasswordKey };
+            key = sharedKey;
+            Persist(); // this computer's secrets, now under the shared key
+        }
+        if (oldHello != null) await WindowsHello.DeleteKeyAsync(oldHello);
+        Changed?.Invoke();
+        return true;
+    }
+
+    /// <summary>A copy of every secret; null while locked.</summary>
+    public static Dictionary<string, VaultSecret>? Snapshot()
+    {
+        lock (Sync)
+            return key == null ? null : new(secrets);
+    }
+
+    /// <summary>Fingerprint of a secret under the vault key (HMAC): tells changes apart without revealing the secret.</summary>
+    public static string? SecretHash(VaultSecret secret)
+    {
+        lock (Sync)
+            return key == null ? null : Convert.ToHexString(HMACSHA256.HashData(key, JsonSerializer.SerializeToUtf8Bytes(secret)));
+    }
+
+    /// <summary>A secret encrypted for the sync folder, bound to its record name; null while locked.</summary>
+    public static Sealed? SealForSync(string record, VaultSecret secret)
+    {
+        lock (Sync)
+        {
+            if (key == null || file == null) return null;
+            var json = JsonSerializer.SerializeToUtf8Bytes(secret);
+            var result = Seal(key, json, SyncRecordContext(file.Id, record));
+            CryptographicOperations.ZeroMemory(json);
+            return result;
+        }
+    }
+
+    /// <summary>A secret from the sync folder; null while locked or when it was not sealed with this vault's key.</summary>
+    public static VaultSecret? UnsealFromSync(string record, Sealed sealedSecret)
+    {
+        lock (Sync)
+        {
+            if (key == null || file == null) return null;
+            var json = Unseal(key, sealedSecret, SyncRecordContext(file.Id, record));
+            if (json == null) return null;
+            try { return JsonSerializer.Deserialize<VaultSecret>(json); }
+            finally { CryptographicOperations.ZeroMemory(json); }
+        }
+    }
+
+    static byte[] SyncRecordContext(string id, string record) => [.. SyncContext, .. Encoding.UTF8.GetBytes(id + "\n" + record)];
+
+    /// <summary>Several secrets at once (null removes): one write, one <see cref="Changed"/>. The vault must be unlocked.</summary>
+    public static void SetMany(IEnumerable<KeyValuePair<string, VaultSecret?>> items)
+    {
+        lock (Sync)
+        {
+            if (key == null) throw new InvalidOperationException(Lang.T("The vault is locked."));
+            foreach (var (id, secret) in items)
+                if (secret == null || secret.IsEmpty) secrets.Remove(id);
+                else secrets[id] = secret;
+            Persist();
+        }
+        Changed?.Invoke();
+    }
+
+    /// <summary>Moves a secret to a new name (a host or account took the id it has on other computers).</summary>
+    public static void Rename(string from, string to)
+    {
+        lock (Sync)
+        {
+            if (key == null || !secrets.Remove(from, out var secret)) return;
+            secrets[to] = secret;
+            Persist();
+        }
         Changed?.Invoke();
     }
 

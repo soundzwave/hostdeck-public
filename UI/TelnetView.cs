@@ -14,6 +14,10 @@ sealed partial class TelnetView : TerminalView
     readonly Device device;
     TcpClient? client;
     TelnetStream? telnet;
+    /// <summary>The tunnel through the host's jump host while connected; the last one explains a session that ends at once.</summary>
+    JumpLease? via, lastVia;
+    /// <summary>The device sent something in this session (a Telnet server always talks first).</summary>
+    volatile bool received;
     Task writes = Task.CompletedTask;
     // Saved login for the prompts; cleared once used or when the user types.
     string? autoUser, autoPassword;
@@ -36,18 +40,27 @@ sealed partial class TelnetView : TerminalView
         var login = await Credentials.ResolveAsync(device, Data, FindForm(), ask: false, prompt: false);
         if (!IsCurrent(session)) return;
         var port = device.TelnetPort > 0 ? device.TelnetPort : 23;
-        Info(Lang.T("Connecting to {0}:{1} (Telnet)…", device.Host, port));
+        var jump = Jump.Of(device, Data);
+        Info(jump != null
+            ? Lang.T("Connecting to {0}:{1} (Telnet) via {2}…", device.Host, port, jump.Title)
+            : Lang.T("Connecting to {0}:{1} (Telnet)…", device.Host, port));
 
         var c = new TcpClient();
+        JumpLease? lease = null;
         try
         {
+            // Through a jump host the local port accepts at once; a refusal shows up when the session ends (EndedMessage).
+            if (jump != null) lease = await Jump.ForwardAsync(device, port, Data, this, Info);
             using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
-                await c.ConnectAsync(device.Host, port, timeout.Token);
+                await c.ConnectAsync(lease?.Host ?? device.Host, lease?.Port ?? port, timeout.Token);
             if (!IsCurrent(session))
             {
                 c.Dispose();
+                lease?.Dispose();
                 return;
             }
+            via = lastVia = lease;
+            received = false;
             c.NoDelay = true;
             c.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
             var t = new TelnetStream(c.GetStream(), Cols, Rows);
@@ -66,8 +79,10 @@ sealed partial class TelnetView : TerminalView
         catch (Exception ex)
         {
             c.Dispose();
+            lease?.Dispose();
             if (!IsCurrent(session)) return;
-            Info(Lang.T("Connection failed: {0}", ex is OperationCanceledException ? Lang.T("no response in 15 seconds") : ex.Message), "error");
+            Info(ex is JumpException ? ex.Message
+                : Lang.T("Connection failed: {0}", ex is OperationCanceledException ? Lang.T("no response within 15 seconds") : ex.Message), "error");
             Info(Lang.T("Press Enter to retry."));
             SetState(TabState.Closed);
         }
@@ -83,6 +98,7 @@ sealed partial class TelnetView : TerminalView
     /// <summary>Reader thread: keeps the current output line and answers login prompts with the saved login.</summary>
     void WatchForPrompts(byte[] buffer, int offset, int count, int session)
     {
+        received = true;
         string? send = null;
         var echo = false;
         lock (line)
@@ -160,18 +176,26 @@ sealed partial class TelnetView : TerminalView
             });
     }
 
-    protected override Task StopAsync()
+    // Through a tunnel the local port always accepts; a session that ends before the device said anything means the
+    // jump host did not forward it.
+    protected override string EndedMessage =>
+        lastVia != null && !received ? (lastVia.Error ?? lastVia.RefusedHint) + " " + Lang.T("Press Enter to retry.") : base.EndedMessage;
+
+    protected override async Task StopAsync()
     {
         EndSessions();
         var c = client;
         var t = telnet;
+        var v = via;
         client = null;
         telnet = null;
-        if (c == null && t == null) return Task.CompletedTask;
-        return Task.Run(() =>
-        {
-            try { t?.Dispose(); } catch { }
-            try { c?.Dispose(); } catch { }
-        });
+        via = null;
+        if (c != null || t != null)
+            await Task.Run(() =>
+            {
+                try { t?.Dispose(); } catch { }
+                try { c?.Dispose(); } catch { }
+            });
+        v?.Dispose();
     }
 }

@@ -2,7 +2,7 @@
 
 // Session tree next to the tabs (MobaXterm-style). Data comes from SidebarView (C#);
 // editing happens in the hosts tab, the sidebar only asks for it.
-let S = { devices: [], shells: [], vault: {}, version: '', open: {}, page: 'hosts', home: true, counts: {} };
+let S = { devices: [], folders: [], shells: [], vault: {}, version: '', open: {}, page: 'hosts', home: true, counts: {} };
 const ui = { query: '', sel: null, rows: [] };
 let expanded = new Set();
 try { expanded = new Set(JSON.parse(localStorage.getItem('expanded') || '[]')); } catch { }
@@ -20,6 +20,7 @@ host?.addEventListener('message', ev => {
 });
 
 function render() {
+  document.body.classList.toggle('still', S.animations === false);
   $('#version').textContent = S.version;
   $('#count-hosts').textContent = S.devices.length || '';
   $('#count-creds').textContent = S.counts.credentials || '';
@@ -35,7 +36,7 @@ function renderUpdate() {
   const u = S.update || {}, b = $('#update-btn');
   b.classList.toggle('hidden', !u.available);
   if (u.available)
-    b.innerHTML = `${icon('download')}<div><div>${esc(t('Hostdeck {0} is available', u.latest))}</div><small>${esc(u.progress != null ? t('downloading {0}%', u.progress) : t("what's new and install"))}</small></div>`;
+    b.innerHTML = `${icon('download')}<div><div>${esc(t('Hostdeck {0} is available', u.latest))}</div><small>${esc(u.progress != null ? t('downloading {0}%', u.progress) : t('what\'s new and install'))}</small></div>`;
 }
 
 function renderNav() {
@@ -67,6 +68,15 @@ function buildTree() {
     }
     node.hosts.push(d);
   }
+  // Empty folders made with "New folder"
+  for (const f of S.folders || []) {
+    let node = root, path = '';
+    for (const part of f.split('/')) {
+      path = path ? path + '/' + part : part;
+      if (!node.folders.has(part)) node.folders.set(part, { path, name: part, folders: new Map(), hosts: [], count: 0 });
+      node = node.folders.get(part);
+    }
+  }
   return root;
 }
 
@@ -91,15 +101,18 @@ function visibleRows() {
   return rows;
 }
 
+// Rows can be dragged onto folders in the tree view (not in search results, which have no folders).
+const drag = () => ui.query ? '' : ' draggable="true"';
+
 const folderRow = r =>
-  `<div class="tr folder${r.open ? ' open' : ''}" data-key="${esc(r.key)}" style="--d:${r.depth}">` +
+  `<div class="tr folder${r.open ? ' open' : ''}" data-key="${esc(r.key)}" style="--d:${r.depth}"${drag()}>` +
   `<span class="chev">${icon('chevron')}</span><span class="fi">${icon(r.open ? 'folderOpen' : 'folder')}</span>` +
-  `<span class="nm">${esc(r.f.name)}</span><span class="cnt">${r.f.count}</span></div>`;
+  `<span class="nm">${esc(r.f.name)}</span><span class="cnt">${r.f.count || ''}</span></div>`;
 
 function hostRow(r) {
   const d = r.d, live = S.open[d.id];
-  const tip = [d.host, PROTO[d.preferred], connectInfo(d)].filter(Boolean).join(' · ');
-  return `<div class="tr host" data-key="${esc(r.key)}" style="--d:${r.depth}" title="${esc(tip)}">${tile(d, 'xs')}` +
+  const tip = [d.host, PROTO[d.preferred], connectInfo(d), d.jumpHost ? t('via {0}', d.jumpHost) : ''].filter(Boolean).join(' · ');
+  return `<div class="tr host" data-key="${esc(r.key)}" style="--d:${r.depth}" title="${esc(tip)}"${drag()}>${tile(d, 'xs')}` +
     `<span class="nm">${esc(d.title)}${r.showGroup && d.group ? `<small>${esc(d.group)}</small>` : ''}</span>` +
     (live ? `<span class="live ${live}" title="${esc(t('Open in a tab'))}"></span>` : `<span class="proto p-${d.preferred}">${PROTO[d.preferred]}</span>`) + `</div>`;
 }
@@ -119,9 +132,21 @@ function markSel(scroll = true) {
 const rowOf = key => ui.rows.find(r => r.key === key);
 
 function toggle(path, open = !expanded.has(path)) {
+  const before = new Map([...document.querySelectorAll('.tr')].map(e => [e.dataset.key, e.getBoundingClientRect().top]));
   if (open) expanded.add(path); else expanded.delete(path);
   saveExpanded();
   renderTree();
+  if (document.body.classList.contains('still')) return;
+  // The folder's arrow turns, its contents come in under it, and the rows below glide to their new places.
+  document.querySelector(`.tr[data-key="${CSS.escape('f:' + path)}"]`)?.classList.add(open ? 'turn' : 'unturn');
+  const fresh = [];
+  for (const e of document.querySelectorAll('.tr')) {
+    const was = before.get(e.dataset.key), now = e.getBoundingClientRect().top;
+    if (was == null) fresh.push(e);
+    else if (Math.abs(was - now) > 1)
+      e.animate([{ transform: `translateY(${was - now}px)` }, { transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.2, .8, .2, 1)' });
+  }
+  enter(fresh);
 }
 
 function activate(r) {
@@ -139,7 +164,27 @@ function hostMenu(d, x, y) {
 }
 
 function folderMenu(path, x, y) {
-  menu(x, y, folderMenuItems(path, [{ text: t('New host in group…'), icon: 'plus', run: () => post({ t: 'newHost', group: path }) }]));
+  menu(x, y, folderMenuItems(path, {
+    extra: [{ text: t('New host in group…'), icon: 'plus', run: () => post({ t: 'newHost', group: path }) }],
+    hasHosts: folderHasHosts(S.devices, path),
+    made: showFolder,
+  }));
+}
+
+/** "New folder" here makes it next to the selection: in the selected folder or in the selected host's folder. */
+async function newFolderHere() {
+  const r = rowOf(ui.sel);
+  const path = await newFolder(ui.query ? '' : r?.type === 'folder' ? r.f.path : r?.d.group || '');
+  if (path) showFolder(path);
+}
+
+/** Opens the folders around a new folder and selects it; the tree catches up when the state comes back. */
+function showFolder(path) {
+  let p = '';
+  for (const part of parentPath(path).split('/').filter(Boolean)) expanded.add(p = p ? `${p}/${part}` : part);
+  saveExpanded();
+  ui.sel = 'f:' + path;
+  renderTree();
 }
 
 const tree = $('#tree');
@@ -185,10 +230,73 @@ tree.addEventListener('keydown', e => {
     activate(r);
   } else if (e.key === 'Delete' && r?.type === 'host') {
     confirmDeleteHost(r.d).then(ok => { if (ok) post({ t: 'deleteHost', id: r.d.id }); });
+  } else if (e.key === 'Delete' && r?.type === 'folder' && !folderHasHosts(S.devices, r.f.path)) {
+    post({ t: 'deleteFolder', path: r.f.path });
   } else if (e.key === 'F2' && r?.type === 'host') {
     post({ t: 'edit', id: r.d.id });
   }
 });
+
+// ── drag & drop: a host or a folder onto a folder; onto a host — into that host's folder; onto empty space — top level ──
+let dragged = null, dropRow = null, expandTimer = 0;
+
+/** The folder a drop at this element would go into. */
+function dropFolder(target) {
+  const r = rowOf(target.closest('.tr')?.dataset.key);
+  return !r ? '' : r.type === 'folder' ? r.f.path : r.d.group || '';
+}
+
+function clearDrop() {
+  clearTimeout(expandTimer);
+  dropRow = null;
+  document.querySelectorAll('.tr.drop').forEach(x => x.classList.remove('drop'));
+  tree.classList.remove('drop-root');
+}
+
+tree.addEventListener('dragstart', e => {
+  const r = rowOf(e.target.closest('.tr')?.dataset.key);
+  if (!r) return;
+  dragged = r.type === 'host' ? { host: r.d.id, group: r.d.group || '' } : { path: r.f.path };
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('text/plain', r.key);
+  e.target.closest('.tr').classList.add('dragging');
+});
+tree.addEventListener('dragover', e => {
+  if (!dragged) return;
+  const folder = dropFolder(e.target);
+  if (moveTarget(dragged, folder) == null) { clearDrop(); return; }
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'move';
+  const row = folder ? tree.querySelector(`.tr[data-key="${CSS.escape('f:' + folder)}"]`) : null;
+  if (row === dropRow && (row || tree.classList.contains('drop-root'))) return;
+  clearDrop();
+  dropRow = row;
+  if (row) row.classList.add('drop');
+  else tree.classList.add('drop-root');
+  // Holding over a closed folder opens it, so a host can go deeper.
+  if (row && !expanded.has(folder)) expandTimer = setTimeout(() => { toggle(folder, true); dropRow = null; }, 700);
+});
+tree.addEventListener('dragleave', e => { if (!tree.contains(e.relatedTarget)) clearDrop(); });
+tree.addEventListener('drop', e => {
+  e.preventDefault();
+  const item = dragged, folder = dropFolder(e.target);
+  dragged = null;
+  clearDrop();
+  const to = moveTarget(item, folder);
+  if (to == null || !moveInto(item, folder)) return;
+  // Keep the moved item in sight: its new folder open and the item selected.
+  const wasOpen = !item.host && expanded.has(item.path);
+  let path = '';
+  for (const part of (item.host ? folder : to).split('/').filter(Boolean)) expanded.add(path = path ? path + '/' + part : part);
+  if (!item.host && !wasOpen) expanded.delete(to); // a moved folder stays open or closed, as it was
+  saveExpanded();
+  ui.sel = item.host ? 'h:' + item.host : 'f:' + to;
+});
+document.addEventListener('dragend', () => {
+  dragged = null;
+  clearDrop();
+  document.querySelectorAll('.dragging').forEach(x => x.classList.remove('dragging'));
+}, true);
 
 $('#q').addEventListener('input', e => {
   ui.query = e.target.value;
@@ -216,23 +324,24 @@ $('#q').addEventListener('keydown', e => {
 });
 
 document.addEventListener('click', e => {
-  const target = e.target;
-  const nav = target.closest('.nav[data-page]');
+  const t = e.target;
+  const nav = t.closest('.nav[data-page]');
   if (nav) { post({ t: 'page', name: nav.dataset.page }); return; }
-  const shell = target.closest('[data-shell]');
+  const shell = t.closest('[data-shell]');
   if (shell) { post({ t: 'shell', id: shell.dataset.shell }); return; }
-  if (target.closest('#update-btn')) { post({ t: 'page', name: 'settings' }); return; }
-  if (target.closest('#vault-btn')) {
+  if (t.closest('#update-btn')) { post({ t: 'page', name: 'settings' }); return; }
+  if (t.closest('#vault-btn')) {
     const v = S.vault;
     post({ t: 'vault', action: !v.exists ? 'setup' : v.unlocked ? 'lock' : 'unlock' });
     return;
   }
-  if (target.closest('#new-host')) {
+  if (t.closest('#new-host')) {
     const r = rowOf(ui.sel);
     post({ t: 'newHost', group: r?.type === 'folder' ? r.f.path : r?.d.group || '' });
     return;
   }
-  if (target.closest('#collapse-all')) { expanded.clear(); saveExpanded(); renderTree(); }
+  if (t.closest('#new-folder')) { newFolderHere(); return; }
+  if (t.closest('#collapse-all')) { expanded.clear(); saveExpanded(); renderTree(); }
 });
 
 document.addEventListener('keydown', e => {

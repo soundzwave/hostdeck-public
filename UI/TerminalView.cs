@@ -119,6 +119,7 @@ abstract class TerminalView : UserControl, ITabContent
         fontSize = Data.Settings.FontSize,
         scrollback = Data.Settings.Scrollback,
         copyOnSelect = Data.Settings.CopyOnSelect,
+        background = Data.Settings.BackgroundConfig(),
         highlight = Data.Settings.HighlightConfig(),
         snippets = Data.Snippets.OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase)
             .Select(s => new { id = s.Id, name = s.Name, preview = s.Preview }),

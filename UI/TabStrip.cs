@@ -33,9 +33,19 @@ sealed class TabStrip : Control
         public bool Broadcast { get; set; }
         internal Rectangle Bounds;
         internal Rectangle CloseBounds;
+        // What is drawn: the left edge and width glide towards Bounds, the backgrounds fade (0..1).
+        internal float X, W, Hot, Active;
+        internal bool Placed;
+        /// <summary>Closed: still drawn while it shrinks away; the content may be disposed by now.</summary>
+        internal string? GoneTitle;
     }
 
     readonly List<Tab> tabs = new();
+    readonly List<Tab> leaving = new();
+    readonly System.Windows.Forms.Timer timer = new() { Interval = 15 };
+    long lastTick;
+    float plusX;
+    bool animations = true;
     Tab? hover;
     bool hoverClose;
     // Dragging: the pressed tab follows the cursor (dragLeft) and swaps places with neighbours it passes.
@@ -45,6 +55,8 @@ sealed class TabStrip : Control
     int dragOffset, dragLeft, dragMin, dragMax;
     int scroll;
     Rectangle plusBounds, multiBounds, snipBounds, sideBounds;
+    /// <summary>Where the tab area ends; "+" sits past it.</summary>
+    int tabsRight;
     string? hoverButton;
     bool multiExec;
     bool snippets;
@@ -62,6 +74,17 @@ sealed class TabStrip : Control
     }
 
     public event Action? SidebarToggled;
+
+    /// <summary>Tabs glide to their places, grow in and shrink away, hover and selection fade, a connecting dot pulses.</summary>
+    public bool Animations
+    {
+        get => animations;
+        set
+        {
+            animations = value;
+            if (!value) Snap();
+        }
+    }
 
     public IReadOnlyList<Tab> Tabs => tabs;
     public Tab? Selected { get; private set; }
@@ -109,12 +132,13 @@ sealed class TabStrip : Control
         Height = 42;
         BackColor = Theme.Strip;
         ForeColor = Theme.Text;
+        timer.Tick += (_, _) => Tick();
     }
 
     public void Add(Tab tab)
     {
         tabs.Add(tab);
-        tab.Content.Changed += Invalidate;
+        tab.Content.Changed += ContentChanged;
         Select(tab);
         LayoutTabs();
     }
@@ -124,7 +148,12 @@ sealed class TabStrip : Control
         var index = tabs.IndexOf(tab);
         if (index < 0 || tab.Pinned) return;
         tabs.RemoveAt(index);
-        tab.Content.Changed -= Invalidate;
+        tab.Content.Changed -= ContentChanged;
+        if (Moving)
+        {
+            tab.GoneTitle = tab.Content.Title;
+            leaving.Add(tab);
+        }
         if (hover == tab) hover = null;
         if (drag == tab)
         {
@@ -140,7 +169,7 @@ sealed class TabStrip : Control
         if (Selected == tab) return;
         Selected = tab;
         EnsureVisible(tab);
-        Invalidate();
+        Animate();
         SelectedChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -174,7 +203,11 @@ sealed class TabStrip : Control
         var snipWidth = TextRenderer.MeasureText(Lang.T("Snippets"), Font).Width + S(14) + S(34);
         snipBounds = multiBounds with { X = multiBounds.Left - S(8) - snipWidth, Width = snipWidth };
         sideBounds = new Rectangle(S(6), (Height - S(28)) / 2 + S(2), S(30), S(28));
-        var available = snipBounds.Left - S(48) - sideBounds.Right;
+        var plus = S(26);
+        var tabsLeft = sideBounds.Right + S(6);
+        // "+" keeps its own place at the right end: tabs that do not fit stop (and scroll) before it, never under it.
+        tabsRight = snipBounds.Left - S(16) - plus;
+        var available = tabsRight - tabsLeft;
 
         var widths = tabs.Select(t => t.Pinned
             ? TextRenderer.MeasureText(t.Content.Title, Font).Width + S(44)
@@ -190,7 +223,7 @@ sealed class TabStrip : Control
         }
         scroll = Math.Clamp(scroll, 0, Math.Max(0, total - available));
 
-        var x = sideBounds.Right + S(6) - scroll;
+        var x = tabsLeft - scroll;
         var top = S(7);
         var c = S(18);
         for (var i = 0; i < tabs.Count; i++)
@@ -199,6 +232,13 @@ sealed class TabStrip : Control
             t.Bounds = new Rectangle(x, top, widths[i], Height - top);
             t.CloseBounds = t.Pinned ? Rectangle.Empty : new Rectangle(t.Bounds.Right - c - S(8), t.Bounds.Top + (t.Bounds.Height - c) / 2, c, c);
             x += widths[i] + S(4);
+            if (!t.Placed)
+            {
+                // A new tab grows in from its left edge.
+                t.Placed = true;
+                t.X = t.Bounds.X;
+                t.W = Moving ? 0 : t.Bounds.Width;
+            }
         }
         if (dragActive && drag != null && tabs.Count > 0)
         {
@@ -208,20 +248,122 @@ sealed class TabStrip : Control
             dragLeft = Math.Clamp(dragLeft, dragMin, Math.Max(dragMin, dragMax));
             drag.Bounds = drag.Bounds with { X = dragLeft };
             drag.CloseBounds = new Rectangle(drag.Bounds.Right - c - S(8), drag.Bounds.Top + (drag.Bounds.Height - c) / 2, c, c);
+            drag.X = dragLeft; // follows the cursor without lag; its neighbours glide
         }
-        var plus = S(26);
-        plusBounds = new Rectangle(Math.Min(x + S(2), available + S(10)), top + (Height - top - plus) / 2, plus, plus);
+        // Right after the last tab, or at the end of the tab area when the tabs overflow it.
+        plusBounds = new Rectangle(Math.Min(x, tabsRight) + S(2), top + (Height - top - plus) / 2, plus, plus);
+        Animate();
+    }
+
+    // ── animation ──
+
+    /// <summary>Animations are on and there is something to see (a hidden strip just jumps to the end).</summary>
+    bool Moving => animations && Visible && IsHandleCreated;
+
+    void Animate()
+    {
+        if (!Moving)
+        {
+            Snap();
+            return;
+        }
+        if (!timer.Enabled)
+        {
+            lastTick = Environment.TickCount64;
+            timer.Start();
+        }
         Invalidate();
     }
+
+    void Snap()
+    {
+        timer.Stop();
+        leaving.Clear();
+        foreach (var t in tabs)
+        {
+            t.X = t.Bounds.X;
+            t.W = t.Bounds.Width;
+            t.Hot = t == hover ? 1 : 0;
+            t.Active = t == Selected ? 1 : 0;
+        }
+        plusX = plusBounds.X;
+        Invalidate();
+    }
+
+    void Tick()
+    {
+        var now = Environment.TickCount64;
+        var dt = Math.Clamp(now - lastTick, 1, 50);
+        lastTick = now;
+        var glide = 1 - MathF.Exp(-dt / 55f); // ~250 ms to settle
+        var fade = 1 - MathF.Exp(-dt / 45f);
+        var busy = false;
+        foreach (var t in tabs)
+        {
+            busy |= Approach(ref t.X, t.Bounds.X, glide, .5f);
+            busy |= Approach(ref t.W, t.Bounds.Width, glide, .5f);
+            busy |= Approach(ref t.Hot, t == hover ? 1 : 0, fade, .02f);
+            busy |= Approach(ref t.Active, t == Selected ? 1 : 0, fade, .02f);
+        }
+        foreach (var t in leaving)
+        {
+            Approach(ref t.W, 0, glide, .5f);
+            Approach(ref t.Hot, 0, fade, .02f);
+            Approach(ref t.Active, 0, fade, .02f);
+        }
+        leaving.RemoveAll(t => t.W < 1);
+        busy |= Approach(ref plusX, plusBounds.X, glide, .5f);
+        busy |= leaving.Count > 0;
+        // A connecting tab's dot keeps pulsing until it connects.
+        if (!busy && !tabs.Any(t => t.Content.State == TabState.Starting)) timer.Stop();
+        timer.Interval = busy ? 15 : 33; // a pulse alone does not need 60 frames a second
+        Invalidate();
+    }
+
+    static bool Approach(ref float value, float target, float step, float near)
+    {
+        if (Math.Abs(target - value) < near)
+        {
+            value = target;
+            return false;
+        }
+        value += (target - value) * step;
+        return true;
+    }
+
+    void ContentChanged()
+    {
+        if (IsDisposed) return;
+        if (InvokeRequired)
+        {
+            if (IsHandleCreated) BeginInvoke(ContentChanged);
+            return;
+        }
+        Animate();
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        Snap();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) timer.Dispose();
+        base.Dispose(disposing);
+    }
+
+    static Color Mix(Color from, Color to, float t) => Color.FromArgb(
+        (int)(from.R + (to.R - from.R) * t), (int)(from.G + (to.G - from.G) * t), (int)(from.B + (to.B - from.B) * t));
 
     void EnsureVisible(Tab? tab)
     {
         if (tab == null) return;
         LayoutTabs();
-        var right = snipBounds.Left - S(48);
         var left = sideBounds.Right + S(6);
         if (tab.Bounds.Left < left) scroll += tab.Bounds.Left - left;
-        else if (tab.Bounds.Right > right) scroll += tab.Bounds.Right - right;
+        else if (tab.Bounds.Right > tabsRight) scroll += tab.Bounds.Right - tabsRight;
         LayoutTabs();
     }
 
@@ -229,12 +371,14 @@ sealed class TabStrip : Control
     {
         base.OnResize(e);
         LayoutTabs();
+        Snap(); // the window is being resized: tabs follow at once
     }
 
     protected override void OnFontChanged(EventArgs e)
     {
         base.OnFontChanged(e);
         LayoutTabs();
+        Snap();
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -264,24 +408,28 @@ sealed class TabStrip : Control
             g.FillRectangle(fill, icon.Left + S(2), icon.Top + S(2), icon.Width / 3f - S(2), icon.Height - S(3));
         }
 
-        var clip = Rectangle.FromLTRB(sideBounds.Right + S(2), 0, snipBounds.Left - S(44), Height);
+        var clip = Rectangle.FromLTRB(sideBounds.Right + S(2), 0, tabsRight, Height);
 
         g.SetClip(clip);
-        // The dragged tab is painted last so it slides over its neighbours.
-        foreach (var t in dragActive && drag != null ? tabs.Where(x => x != drag).Append(drag) : tabs)
+        // Closed tabs shrink away behind the rest; the dragged tab is painted last so it slides over its neighbours.
+        foreach (var t in leaving.Concat(dragActive && drag != null ? tabs.Where(x => x != drag).Append(drag) : tabs))
         {
-            var r = t.Bounds;
-            if (r.Right < 0 || r.Left > clip.Right) continue;
+            var r = new Rectangle((int)MathF.Round(t.X), t.Bounds.Top, (int)MathF.Round(t.W), t.Bounds.Height);
+            if (r.Width < 2 || r.Right < 0 || r.Left > clip.Right) continue;
+            g.SetClip(Rectangle.Intersect(clip, r)); // a tab growing in or shrinking away shows only what fits
             var selected = t == Selected;
             var hot = t == hover;
+            var gone = t.GoneTitle != null;
 
-            if (selected || hot)
+            // Hover lightens the strip, selection turns the tab light; both fade in and out.
+            var fill = Mix(Mix(Theme.Strip, Theme.Hover, t.Hot), Theme.TabActive, t.Active);
+            if (fill != Theme.Strip)
             {
-                using var path = TopRounded(r, S(9));
-                using var brush = new SolidBrush(selected ? Theme.TabActive : Theme.Hover);
+                using var path = TopRounded(r, Math.Min(S(9), r.Width / 2));
+                using var brush = new SolidBrush(fill);
                 g.FillPath(brush, path);
             }
-            if (t.Broadcast && multiExec)
+            if (t.Broadcast && multiExec && r.Width > S(24))
             {
                 using var mark = new SolidBrush(Theme.MultiExec);
                 g.FillRectangle(mark, r.Left + S(10), r.Bottom - S(3), r.Width - S(20), S(2));
@@ -290,54 +438,70 @@ sealed class TabStrip : Control
             int textLeft;
             if (t.Pinned)
             {
-                DrawGridIcon(g, new Rectangle(r.Left + S(12), r.Top + (r.Height - S(14)) / 2, S(14), S(14)), selected ? Theme.Accent : Theme.TextDim);
+                DrawGridIcon(g, new Rectangle(r.Left + S(12), r.Top + (r.Height - S(14)) / 2, S(14), S(14)), Mix(Theme.TextDim, Theme.Accent, t.Active));
                 textLeft = r.Left + S(32);
             }
             else
             {
                 var dot = S(8);
                 var dotRect = new Rectangle(r.Left + S(13), r.Top + (r.Height - dot) / 2, dot, dot);
-                using var b = new SolidBrush(t.Content.State switch
+                var state = gone ? TabState.Closed : t.Content.State;
+                var color = state switch
                 {
                     TabState.Connected => t.Accent,
                     TabState.Starting => Theme.Busy,
                     _ => Theme.Idle,
-                });
+                };
+                if (state == TabState.Starting && animations)
+                {
+                    // Connecting: a ring spreads from the dot and fades, once a second.
+                    var phase = Environment.TickCount64 % 1100 / 1100f;
+                    var grow = S(6) * phase;
+                    using var ring = new Pen(Color.FromArgb((int)(170 * (1 - phase)), color), Math.Max(1.2f, S(12) / 10f));
+                    g.DrawEllipse(ring, dotRect.Left - grow, dotRect.Top - grow, dot + 2 * grow, dot + 2 * grow);
+                }
+                using var b = new SolidBrush(color);
                 g.FillEllipse(b, dotRect);
                 textLeft = dotRect.Right + S(9);
             }
 
-            var showClose = !t.Pinned && (selected || hot);
-            var textRect = Rectangle.FromLTRB(textLeft, r.Top, (showClose ? t.CloseBounds.Left : r.Right) - S(6), r.Bottom);
-            TextRenderer.DrawText(g, t.Content.Title, Font, textRect, selected ? Theme.TabActiveText : Theme.TextDim,
-                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis |
-                TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+            var close = new Rectangle(r.Right - t.CloseBounds.Width - S(8), t.CloseBounds.Top, t.CloseBounds.Width, t.CloseBounds.Height);
+            var showClose = !t.Pinned && !gone && (selected || hot) && r.Width >= S(60);
+            var textRect = Rectangle.FromLTRB(textLeft, r.Top, (showClose ? close.Left : r.Right) - S(6), r.Bottom);
+            if (textRect.Width > S(6))
+                TextRenderer.DrawText(g, t.GoneTitle ?? t.Content.Title, Font, textRect, Mix(Theme.TextDim, Theme.TabActiveText, t.Active),
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis |
+                    TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine |
+                    // GDI text ignores the Graphics clip without it: a half-scrolled tab's title would spill
+                    // over the sidebar button on the left and under "+" on the right.
+                    TextFormatFlags.PreserveGraphicsClipping);
 
             if (showClose)
             {
-                var c = t.CloseBounds;
                 if (hot && hoverClose)
                 {
                     using var hb = new SolidBrush(selected ? Theme.TabActiveHover : Theme.Border);
-                    g.FillEllipse(hb, c);
+                    g.FillEllipse(hb, close);
                 }
                 using var pen = new Pen(selected ? Theme.TabActiveDim : Theme.TextDim, Math.Max(1.2f, S(12) / 10f));
                 var pad = S(6);
-                g.DrawLine(pen, c.Left + pad, c.Top + pad, c.Right - pad, c.Bottom - pad);
-                g.DrawLine(pen, c.Right - pad, c.Top + pad, c.Left + pad, c.Bottom - pad);
+                g.DrawLine(pen, close.Left + pad, close.Top + pad, close.Right - pad, close.Bottom - pad);
+                g.DrawLine(pen, close.Right - pad, close.Top + pad, close.Left + pad, close.Bottom - pad);
             }
         }
 
-        // "+" — new local terminal
+        // "+" — new local terminal; slides along as tabs open and close, in its own place past the tab area
+        g.SetClip(Rectangle.FromLTRB(clip.Left, 0, snipBounds.Left - S(4), Height));
+        var plusRect = plusBounds with { X = (int)MathF.Round(plusX) };
         if (hoverButton == "plus")
         {
             using var hb = new SolidBrush(Theme.Hover);
-            g.FillEllipse(hb, plusBounds);
+            g.FillEllipse(hb, plusRect);
         }
         using (var pen = new Pen(Theme.TextDim, Math.Max(1.5f, S(15) / 10f)))
         {
-            var cx = plusBounds.Left + plusBounds.Width / 2f;
-            var cy = plusBounds.Top + plusBounds.Height / 2f;
+            var cx = plusRect.Left + plusRect.Width / 2f;
+            var cy = plusRect.Top + plusRect.Height / 2f;
             var arm = S(6);
             g.DrawLine(pen, cx - arm, cy, cx + arm, cy);
             g.DrawLine(pen, cx, cy - arm, cx, cy + arm);
@@ -415,7 +579,7 @@ sealed class TabStrip : Control
     }
 
     Tab? HitTest(Point p) =>
-        p.X > sideBounds.Right && p.X < snipBounds.Left - S(44) ? tabs.FirstOrDefault(t => t.Bounds.Contains(p)) : null;
+        p.X > sideBounds.Right && p.X < tabsRight ? tabs.FirstOrDefault(t => t.Bounds.Contains(p)) : null;
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
@@ -439,7 +603,7 @@ sealed class TabStrip : Control
             hoverClose = hc;
             hoverButton = hb;
             Cursor = hb != null ? Cursors.Hand : Cursors.Default;
-            Invalidate();
+            Animate();
         }
     }
 
@@ -449,7 +613,7 @@ sealed class TabStrip : Control
         hover = null;
         hoverClose = false;
         hoverButton = null;
-        Invalidate();
+        Animate();
     }
 
     protected override void OnMouseDown(MouseEventArgs e)

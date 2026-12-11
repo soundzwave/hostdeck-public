@@ -21,6 +21,9 @@ sealed class WinBoxView : UserControl, ITabContent
     readonly string? exe;
     readonly string? user;
     readonly string? password;
+    readonly AppData? data;
+    /// <summary>The tunnel through the host's jump host; WinBox connects to its local port.</summary>
+    JumpLease? via;
     Process? process;
     int pid;
     DateTime startedAt;
@@ -38,11 +41,12 @@ sealed class WinBoxView : UserControl, ITabContent
     public bool HasWindow => hwnd != IntPtr.Zero;
 
     /// <summary>Starts WinBox for a device.</summary>
-    public WinBoxView(string exe, Device device, string? user, string? password) : this()
+    public WinBoxView(string exe, Device device, string? user, string? password, AppData data) : this()
     {
         this.exe = exe;
         this.user = user;
         this.password = password;
+        this.data = data;
         Device = device;
         title = device.Title;
     }
@@ -79,15 +83,40 @@ sealed class WinBoxView : UserControl, ITabContent
         timer.Start();
     }
 
-    public void Start()
+    public async void Start()
     {
         if (exe == null || Device == null) return;
+        var address = Device.WinBoxAddress;
+        DisposeTunnel();
+        if (data != null && Jump.Of(Device, data) is { } jump)
+        {
+            ShowOverlay(Lang.T("Connecting to {0} via {1}…", Device.Host, jump.Title));
+            SetState(TabState.Starting);
+            try
+            {
+                via = await Jump.ForwardAsync(Device, Device.WinBoxPort > 0 ? Device.WinBoxPort : 8291, data, this, (text, _) => ShowOverlay(text));
+            }
+            catch (JumpException ex)
+            {
+                ShowOverlay(ex.Message, restart: true);
+                SetState(TabState.Closed);
+                return;
+            }
+            if (closing || IsDisposed)
+            {
+                DisposeTunnel();
+                return;
+            }
+            address = $"{via.Host}:{via.Port}";
+        }
         try
         {
-            process = WinBoxWindows.Launch(exe, Device.WinBoxAddress, user, password);
+            process = WinBoxWindows.Launch(exe, address, user, password);
             pid = process.Id;
             startedAt = DateTime.Now;
-            ShowOverlay(Lang.T("Starting WinBox → {0}…", Device.WinBoxAddress));
+            ShowOverlay(via != null
+                ? Lang.T("Starting WinBox → {0} via {1}…", Device.WinBoxAddress, via.Via.Title)
+                : Lang.T("Starting WinBox → {0}…", Device.WinBoxAddress));
             SetState(TabState.Starting);
         }
         catch (Exception ex)
@@ -258,7 +287,14 @@ sealed class WinBoxView : UserControl, ITabContent
         if (process != null && IsAlive(pid) && !Live.Any(v => v != this && v.pid == pid && v.HasWindow))
             foreach (var w in WinBoxWindows.Enumerate(pid))
                 Native.PostMessage(w.Hwnd, Native.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+        DisposeTunnel();
         SetState(TabState.Closed);
+    }
+
+    void DisposeTunnel()
+    {
+        via?.Dispose();
+        via = null;
     }
 
     public void Activate()
@@ -327,6 +363,7 @@ sealed class WinBoxView : UserControl, ITabContent
             Release(show: true);
             Live.Remove(this);
             process?.Dispose();
+            DisposeTunnel();
         }
         base.Dispose(disposing);
     }

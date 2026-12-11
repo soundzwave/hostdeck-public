@@ -12,7 +12,7 @@
     <ApplicationVisualStyles>true</ApplicationVisualStyles>
     <AssemblyName>Hostdeck</AssemblyName>
     <RootNamespace>Hostdeck</RootNamespace>
-    <Version>0.1.0-beta</Version>
+    <Version>0.2.0-beta</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>Hostdeck</Product>
     <Description>SSH, WinBox, RDP, VNC and device web UIs in tabs</Description>
@@ -24,16 +24,21 @@
     <DebugType>embedded</DebugType>
     <!-- UI is built in code, there is no designer to serialize control properties for. -->
     <NoWarn>$(NoWarn);WFO1000</NoWarn>
-    <!-- The MSI project and its publish output live under installer\. -->
-    <DefaultItemExcludes>$(DefaultItemExcludes);installer\**;dist\**</DefaultItemExcludes>
+    <!-- The MSI project and its publish output live under installer\, the tests under tests\. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);installer\**;dist\**;tests\**</DefaultItemExcludes>
     <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
   </PropertyGroup>
 
   <ItemGroup>
     <!-- Served to the terminal WebView through WebResourceRequested, nothing is unpacked to disk. -->
     <EmbeddedResource Include="web\*" LogicalName="web/%(Filename)%(Extension)" />
+    <!-- Translations: lang/ru.json maps the English strings of the code and pages to Russian (Lang.cs). -->
     <EmbeddedResource Include="lang\*.json" LogicalName="lang/%(Filename)%(Extension)" />
     <EmbeddedResource Include="assets\app.ico" LogicalName="app.ico" />
+    <!-- Certificates that updates must be signed with (Update/Signature.cs); installer\build.ps1 reads it too. -->
+    <EmbeddedResource Include="Update\signers.txt" LogicalName="signers.txt" />
+    <!-- tests\Hostdeck.Tests reaches the vault, sync and import classes, which are internal. -->
+    <InternalsVisibleTo Include="Hostdeck.Tests" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -8,8 +10,8 @@ namespace Hostdeck.UI;
 /// <summary>
 /// A device's web interface (FortiGate, Aruba, switch web UIs, WebFig) in a tab. It runs in its own
 /// WebView2 profile, apart from the app's pages; a certificate Windows does not trust (self-signed, as on
-/// most network gear) is trusted per fingerprint like an SSH host key; HTTP basic authentication uses the
-/// host's saved login.
+/// most network gear) is trusted per fingerprint like an SSH host key; HTTP basic authentication and
+/// sign-in forms on the host's own address get the host's saved login.
 /// </summary>
 sealed class BrowserView : UserControl, ITabContent
 {
@@ -35,10 +37,18 @@ sealed class BrowserView : UserControl, ITabContent
     readonly ToolTip tips = new();
     readonly Button back, forward, reload, external;
     readonly AppData data;
-    readonly string startUrl;
+    string startUrl;
+    /// <summary>
+    /// The tunnel through the host's jump host: the page is loaded from its local port (127.0.0.1:port), and
+    /// certificates are remembered under the device's own address.
+    /// </summary>
+    JumpLease? via;
     /// <summary>Hosts whose untrusted certificate was accepted by fingerprint in this tab.</summary>
     readonly HashSet<string> pinned = new(StringComparer.OrdinalIgnoreCase);
     int loginAttempts;
+    /// <summary>The host has no saved login for sign-in forms (or the vault stayed locked): not asked again in this tab.</summary>
+    bool noFormLogin;
+    bool filling;
     bool loading;
     /// <summary>This navigation was stopped because its certificate was refused (WebView2 reports only an aborted connection).</summary>
     string? refusedCertificate;
@@ -58,7 +68,7 @@ sealed class BrowserView : UserControl, ITabContent
         startUrl = url ?? device.WebUrl;
         lastUrl = startUrl;
         BackColor = Theme.Back;
-        failure.Click += (_, _) => web.CoreWebView2?.Navigate(lastUrl);
+        failure.Click += (_, _) => Open(lastUrl);
 
         back = IconButton("", Lang.T("Back (Alt+←)"), (_, _) => web.CoreWebView2?.GoBack());
         forward = IconButton("", Lang.T("Forward (Alt+→)"), (_, _) => web.CoreWebView2?.GoForward());
@@ -149,7 +159,7 @@ sealed class BrowserView : UserControl, ITabContent
         s.IsGeneralAutofillEnabled = false;
         s.IsStatusBarEnabled = true;
         s.AreDevToolsEnabled = true;
-        s.IsBuiltInErrorPageEnabled = false; // our own message instead, in the UI language and with the reason
+        s.IsBuiltInErrorPageEnabled = false; // our own message instead, in the app's language and with the reason
 
         core.NavigationStarting += (_, a) =>
         {
@@ -177,6 +187,7 @@ sealed class BrowserView : UserControl, ITabContent
                 failure.Text = Lang.T("Could not open: {0}\n\n{1}\n\nClick to try again", lastUrl, reason);
                 failure.Visible = true;
                 failure.BringToFront();
+                if (refusedCertificate == null && via != null) ExplainTunnel(via, lastUrl);
             }
             UpdateBar();
         };
@@ -190,25 +201,85 @@ sealed class BrowserView : UserControl, ITabContent
         };
         core.ServerCertificateErrorDetected += OnCertificateError;
         core.BasicAuthenticationRequested += OnBasicAuthentication;
+        if (typeof(WebPage).Assembly.GetManifestResourceStream("web/autofill.js") is { } autofill)
+            using (var reader = new StreamReader(autofill))
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(reader.ReadToEnd());
+        core.WebMessageReceived += OnLoginForm;
         web.CoreWebView2.ProcessFailed += (_, a) =>
         {
             if (a.ProcessFailedKind is CoreWebView2ProcessFailedKind.RenderProcessExited or CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
                 core.Reload();
         };
         web.KeyDown += OnAcceleratorKey;
-        core.Navigate(startUrl);
+
+        if (Jump.Of(Device, data) is { } jump && Uri.TryCreate(startUrl, UriKind.Absolute, out var start) &&
+            string.Equals(start.Host.Trim('[', ']'), Device.Host, StringComparison.OrdinalIgnoreCase))
+        {
+            failure.Text = Lang.T("Connecting to {0} via {1}…", Device.Host, jump.Title);
+            failure.Visible = true;
+            failure.BringToFront();
+            try
+            {
+                via = await Jump.ForwardAsync(Device, start.Port, data, this, (text, _) => failure.Text = text);
+            }
+            catch (JumpException ex)
+            {
+                failure.Text = ex.Message + "\n\n" + Lang.T("Click to try again");
+                SetState(TabState.Closed);
+                return;
+            }
+            if (IsDisposed)
+            {
+                via.Dispose();
+                return;
+            }
+            startUrl = lastUrl = new UriBuilder(start) { Host = via.Host, Port = via.Port }.Uri.AbsoluteUri;
+            address.Text = startUrl;
+        }
+        Open(startUrl);
     }
+
+    /// <summary>
+    /// Opens an address in the tab. One WebView2 refuses (a typo in the host's address: a space, a pasted
+    /// "https://") is shown over the page instead of being thrown. False when the address was refused.
+    /// </summary>
+    bool Open(string url)
+    {
+        if (web.CoreWebView2 is not { } core) return false;
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
+            try
+            {
+                core.Navigate(uri.AbsoluteUri);
+                return true;
+            }
+            catch (ArgumentException) { }
+        lastUrl = url;
+        failure.Text = Lang.T("Invalid address: {0}\n\nCorrect it in the address bar or in the host's settings.", url);
+        failure.Visible = true;
+        failure.BringToFront();
+        SetState(TabState.Closed);
+        UpdateBar();
+        return false;
+    }
+
+    /// <summary>The page did not load through a tunnel: if the jump host is to blame, say so instead.</summary>
+    async void ExplainTunnel(JumpLease lease, string url)
+    {
+        // State, not failure.Visible: Visible is false while the whole tab is in the background.
+        if (await Jump.DiagnoseAsync(lease) is { } refused && via == lease && State == TabState.Closed && lastUrl == url)
+            failure.Text = Lang.T("Could not open: {0}\n\n{1}\n\nClick to try again", url, refused);
+    }
+
+    /// <summary>"host:port" of a page's address; the tunnel's local port stands for the device's address and port.</summary>
+    string Where(Uri uri) =>
+        via != null && uri.Host == via.Host && uri.Port == via.Port ? $"{Device.Host}:{Device.WebPort}" : $"{uri.Host}:{uri.Port}";
 
     void Go(string text)
     {
         text = text.Trim();
         if (text.Length == 0) return;
         if (!text.Contains("://")) text = "https://" + text;
-        if (Uri.TryCreate(text, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
-        {
-            web.CoreWebView2?.Navigate(uri.AbsoluteUri);
-            web.Focus();
-        }
+        if (Open(text)) web.Focus();
     }
 
     void UpdateBar()
@@ -276,10 +347,9 @@ sealed class BrowserView : UserControl, ITabContent
         _ => Lang.T("Error: {0}.", status),
     };
 
-    /// <summary>What is wrong with the certificate; completes "the certificate …" in <see cref="Ask"/>.</summary>
     static string Reason(CoreWebView2WebErrorStatus status) => status switch
     {
-        CoreWebView2WebErrorStatus.CertificateCommonNameIsIncorrect => Lang.T("is issued to a different name"),
+        CoreWebView2WebErrorStatus.CertificateCommonNameIsIncorrect => Lang.T("is issued for a different name"),
         CoreWebView2WebErrorStatus.CertificateExpired => Lang.T("has expired"),
         CoreWebView2WebErrorStatus.ClientCertificateContainsErrors => Lang.T("contains errors"),
         CoreWebView2WebErrorStatus.CertificateRevoked => Lang.T("has been revoked"),
@@ -299,7 +369,7 @@ sealed class BrowserView : UserControl, ITabContent
             try
             {
                 var uri = new Uri(e.RequestUri);
-                var key = $"https://{uri.Host}:{uri.Port}";
+                var key = $"https://{Where(uri)}";
                 var value = "x509 SHA256:" + Fingerprint(e.ServerCertificate);
                 var known = data.KnownHosts.GetValueOrDefault(key);
                 var trust = known == value || Ask(uri, e.ServerCertificate, e.ErrorStatus, value, known);
@@ -328,16 +398,18 @@ sealed class BrowserView : UserControl, ITabContent
 
     bool Ask(Uri uri, CoreWebView2Certificate certificate, CoreWebView2WebErrorStatus status, string value, string? known)
     {
-        var where = $"{uri.Host}:{uri.Port}";
-        var details = Lang.T("Issued to:  {0}\nIssued by:  {1}\nValid:  {2} — {3}", certificate.Subject, certificate.Issuer,
-                          certificate.ValidFrom.ToString("yyyy-MM-dd"), certificate.ValidTo.ToString("yyyy-MM-dd")) + "\n";
+        var where = Where(uri);
+        var details = Lang.T("Issued to:  {0}\nIssued by:  {1}\nValid:  {2:yyyy-MM-dd} — {3:yyyy-MM-dd}",
+                          certificate.Subject, certificate.Issuer, certificate.ValidFrom, certificate.ValidTo) + "\n";
         if (known != null)
             return MessageBox.Show(FindForm(),
-                Lang.T("The certificate of {0} has changed!\n\nWas:   {1}\nNow:   {2}\n\n{3}\nThis happens after a firmware update, a reset or a replacement of the device, but it can also mean spoofing (MITM).\nTrust the new certificate?",
-                    where, known, value, details),
+                Lang.T("The certificate of {0} has changed!\n\nOld:  {1}\nNew:  {2}\n\n{3}\n" +
+                       "This happens after a firmware update, a reset or a replacement of the device, but it can also mean a man-in-the-middle attack (MITM).\n" +
+                       "Trust the new certificate?", where, known, value, details),
                 Lang.T("Hostdeck — certificate changed"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
         return MessageBox.Show(FindForm(),
-            Lang.T("{0}: the certificate {1}. This is common for routers and switches.\n\n{2}\n{3}\n\nTrust this certificate? Its fingerprint will be remembered (see “Known hosts”); if it changes, Hostdeck will warn you.",
+            Lang.T("{0}: the certificate {1}. This is common for routers and switches.\n\n{2}\n{3}\n\nTrust this certificate? " +
+                   "Its fingerprint will be remembered (see “Known hosts”); if it changes, Hostdeck will warn you.",
                 where, Reason(status), details, value),
             Lang.T("Hostdeck — device certificate"), MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1) == DialogResult.Yes;
     }
@@ -375,6 +447,47 @@ sealed class BrowserView : UserControl, ITabContent
             deferral.Complete();
         }
     }
+
+    /// <summary>
+    /// A sign-in form in the page (web/autofill.js): it gets the host's saved login, without asking — only a
+    /// saved host, and only on its own address or its tunnel, so a page that sent the tab elsewhere gets nothing.
+    /// </summary>
+    async void OnLoginForm(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        var core = web.CoreWebView2;
+        if (core == null || noFormLogin || filling || !data.Devices.Contains(Device) || !IsDeviceAddress(e.Source)) return;
+        try
+        {
+            if (JsonNode.Parse(e.WebMessageAsJson)?["t"]?.GetValue<string>() != "login-form") return;
+        }
+        catch (Exception)
+        {
+            return;
+        }
+        filling = true;
+        try
+        {
+            var login = await Credentials.ResolveAsync(Device, data, FindForm(), ask: false, prompt: false);
+            if (login?.User is not { Length: > 0 } user || login.Password == null)
+            {
+                noFormLogin = true;
+                return;
+            }
+            if (IsDisposed || web.CoreWebView2 != core || core.Source != e.Source) return; // the page changed meanwhile
+            core.PostWebMessageAsJson(JsonSerializer.Serialize(new { t = "fill", user, password = login.Password }));
+        }
+        finally
+        {
+            filling = false;
+        }
+    }
+
+    /// <summary>The host's own page: its address (any port), or the tunnel's local port.</summary>
+    bool IsDeviceAddress(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" &&
+        (via != null
+            ? uri.Host == via.Host && uri.Port == via.Port
+            : string.Equals(uri.Host.Trim('[', ']'), Device.Host.Trim('[', ']'), StringComparison.OrdinalIgnoreCase));
 
     // ───────────────────────────── keys ─────────────────────────────
 
@@ -419,6 +532,7 @@ sealed class BrowserView : UserControl, ITabContent
         {
             tips.Dispose();
             web.Dispose();
+            via?.Dispose();
         }
         base.Dispose(disposing);
     }

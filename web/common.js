@@ -20,6 +20,7 @@ const ICONS = {
   list: '<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>',
   folder: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
   folderOpen: '<path d="M2 19V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v2"/><path d="M2 19l3-8h17l-3 8z"/>',
+  folderPlus: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/>',
   edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
   play: '<polygon points="6 4 19 12 6 20 6 4"/>',
   zap: '<polygon points="13 2 4 14 12 14 11 22 20 10 12 10 13 2"/>',
@@ -40,6 +41,8 @@ const ICONS = {
   chevron: '<polyline points="9 18 15 12 9 6"/>',
   collapse: '<polyline points="7 15 12 10 17 15"/><polyline points="7 9 12 4 17 9" opacity=".5"/>',
   window: '<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/>',
+  activity: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>',
+  pause: '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>',
 };
 const icon = name => `<svg class="i" viewBox="0 0 24 24">${ICONS[name] || ''}</svg>`;
 const WIN_LOGO = '<svg viewBox="0 0 24 24" fill="#fff"><path d="M3 5.6 10.4 4.6v6.9H3zM11.4 4.4 21 3v8.5h-9.6zM3 12.5h7.4v6.9L3 18.4zM11.4 12.5H21V21l-9.6-1.4z"/></svg>';
@@ -48,12 +51,13 @@ const KIND = { MikroTik: 'MikroTik', Cisco: 'Cisco', Aruba: 'Aruba', Windows: 'W
 const KIND_TILE = { MikroTik: 'MT', Cisco: 'CS', Aruba: 'AR', Linux: 'LX' };
 const PROTO = { Ssh: 'SSH', WinBox: 'WinBox', Rdp: 'RDP', Vnc: 'VNC', Telnet: 'Telnet', Web: t('Web'), Serial: 'COM' };
 const PROTO_ICON = { WinBox: 'window', Rdp: 'monitor', Vnc: 'monitor', Web: 'globe' };
-const isUrl = s => /^https?:\/\/\S+$/i.test(s.trim());
-const isComPort = s => /^com\d+(:\d+)?$/i.test(s.trim());
+const isUrl = t => /^https?:\/\/\S+$/i.test(t.trim());
+const isComPort = t => /^com\d+(:\d+)?$/i.test(t.trim());
 /** Ways to open a host: a COM port only as a console, a network host by anything but COM. */
 const protocolsFor = d => d.preferred === 'Serial' ? ['Serial'] : Object.keys(PROTO).filter(p => p !== 'Serial');
 /** Login for network hosts, line settings for COM ports. */
 const connectInfo = d => d.preferred === 'Serial' ? `${d.baudRate} ${d.serialFormat}` : d.effectiveUser;
+
 /** Coloured tile with the device kind; size is 'small' (30 px), 'xs' (20 px) or default (40 px). */
 function tile(d, size) {
   const inner = d.kind === 'Windows' ? WIN_LOGO : esc(KIND_TILE[d.kind] || (d.title[0] || '?').toUpperCase());
@@ -100,7 +104,10 @@ function hostMenuItems(d, { edit, duplicate, remove }) {
     ...protocolsFor(d).map(p => ({
       text: PROTO[p], icon: PROTO_ICON[p] || 'terminal', strong: p === d.preferred, run: () => connect(d.id, p),
     })),
-    ...(d.preferred === 'Serial' ? [] : [{ text: t('Files (SFTP)'), icon: 'files', run: () => connect(d.id, 'Sftp') }]),
+    ...(d.preferred === 'Serial' ? [] : [
+      { text: t('Files (SFTP)'), icon: 'files', run: () => connect(d.id, 'Sftp') },
+      { text: t('Ping, traceroute, ports'), icon: 'activity', run: () => connect(d.id, 'Diag') },
+    ]),
     '-',
     { text: t('Edit'), icon: 'edit', run: edit },
     { text: t('Duplicate'), icon: 'copy', run: duplicate },
@@ -110,17 +117,67 @@ function hostMenuItems(d, { edit, duplicate, remove }) {
   ];
 }
 
-function folderMenuItems(folder, extra = []) {
+// ── drag & drop between folders (the session panel and the hosts tab) ──
+// A dragged item is { host: id, group } or { path } (a folder); dropping it on a folder moves it there.
+const parentPath = path => path.split('/').slice(0, -1).join('/');
+const lastPart = path => path.split('/').pop();
+
+/** The host's new group or the folder's new path, or null when the drop would change nothing or is impossible. */
+function moveTarget(item, folder) {
+  if (!item) return null;
+  if (item.host) return item.group === folder ? null : folder;
+  if (folder === item.path || folder.startsWith(item.path + '/') || folder === parentPath(item.path)) return null;
+  return folder ? `${folder}/${lastPart(item.path)}` : lastPart(item.path);
+}
+
+/** Moves a dragged host or folder into <folder> ('' — the top level); false when nothing changed. */
+function moveInto(item, folder) {
+  const to = moveTarget(item, folder);
+  if (to == null) return false;
+  if (item.host) post({ t: 'moveHosts', ids: [item.host], group: folder });
+  else post({ t: 'renameGroup', from: item.path, to });
+  return true;
+}
+
+// ── folders: a host's group is its folder path; empty folders made with "New folder" come as S.folders ──
+const folderHasHosts = (devices, path) => devices.some(d => d.group === path || (d.group || '').startsWith(path + '/'));
+
+/** Every folder path: the hosts' groups and the empty folders, each with the folders around it. */
+function allFolderPaths(devices, folders) {
+  const all = new Set();
+  for (const path of [...devices.map(d => d.group), ...(folders || [])]) {
+    if (!path) continue;
+    let p = '';
+    for (const part of path.split('/')) all.add(p = p ? `${p}/${part}` : part);
+  }
+  return [...all];
+}
+
+/** Asks for a name and makes the folder in <parent> ('' — the top level); "a/b" makes one inside another. */
+async function newFolder(parent) {
+  const name = await promptBox(t('New folder'), '');
+  const clean = (name || '').replace(/\\/g, '/').split('/').map(s => s.trim()).filter(Boolean).join('/');
+  if (!clean) return null;
+  const path = parent ? `${parent}/${clean}` : clean;
+  post({ t: 'newFolder', path });
+  return path;
+}
+
+/** made(path) — after "New folder…" made a folder inside this one. */
+function folderMenuItems(folder, { extra = [], hasHosts = true, made = () => { } } = {}) {
   return [
     { text: t('Open all'), icon: 'play', run: () => post({ t: 'openGroup', group: folder }) },
     { text: t('Open all via SSH'), icon: 'terminal', run: () => post({ t: 'openGroup', group: folder, protocol: 'Ssh' }) },
     { text: t('Open all via WinBox'), icon: 'window', run: () => post({ t: 'openGroup', group: folder, protocol: 'WinBox' }) },
     '-',
     ...extra,
+    { text: t('New folder…'), icon: 'folderPlus', run: async () => { const path = await newFolder(folder); if (path) made(path); } },
     { text: t('Rename…'), icon: 'edit', run: async () => {
       const name = await promptBox(t('Rename group'), folder);
       if (name && name !== folder) post({ t: 'renameGroup', from: folder, to: name.replace(/\\/g, '/') });
     } },
+    // Only an empty folder: deleting hosts stays one host at a time, with its own question.
+    ...(hasHosts ? [] : ['-', { text: t('Delete folder'), icon: 'trash', danger: true, run: () => post({ t: 'deleteFolder', path: folder }) }]),
   ];
 }
 
@@ -158,11 +215,22 @@ function promptBox(title, value) {
 
 let toastTimer;
 function toast(text, kind) {
-  const box = $('#toast');
-  box.textContent = text;
-  box.className = 'toast ' + (kind || '');
+  const t = $('#toast');
+  t.textContent = text;
+  t.className = 'toast ' + (kind || '');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => box.classList.add('hidden'), 3500);
+  toastTimer = setTimeout(() => {
+    t.classList.add('out'); // fades away (home.css), then is gone
+    toastTimer = setTimeout(() => t.classList.add('hidden'), 220);
+  }, 3500);
+}
+
+/** Entrance of freshly drawn cards, rows or tree items: one after another (home.css .enter). */
+function enter(elements, step = 1) {
+  [...elements].forEach((el, i) => {
+    el.style.setProperty('--i', Math.min(i, 16) * step);
+    el.classList.add('enter');
+  });
 }
 
 // App shortcuts that must work while focus is inside a page.

@@ -47,12 +47,14 @@ sealed class SidebarView : UserControl
         t = "state",
         version = HomeView.Version,
         devices = HomeView.DeviceDtos(data),
+        folders = data.Folders,
         shells = HomeView.ShellDtos(),
         vault = home.VaultDto(),
         open = OpenSessions(),
         page = home.Page,
         home = HomeActive(),
         counts = new { credentials = data.Credentials.Count },
+        animations = data.Settings.Animations,
         update = HomeView.UpdateDto(data),
     });
 

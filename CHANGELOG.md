@@ -2,6 +2,25 @@
 
 The section of a version (`## 0.1.0-beta …`) becomes the GitHub release notes when the tag `v0.1.0-beta` is pushed.
 
+## 0.2.0-beta — 2026-12-11
+
+- Jump hosts: reach a host through another one over SSH (SSH, SFTP, Telnet, WinBox, RDP, VNC and web), chains of up to 5 hops.
+- Ping, traceroute and port check tab (`--ping host`).
+- TFTP and HTTP servers tab (`--servers`) for firmware, configs and backups, with a firewall check.
+- Import from PuTTY, Remote Desktop Manager and CSV tables; addresses that already exist can be merged into one host.
+- Sync between computers through a shared folder: hosts, folders, accounts, snippets, known hosts, settings and
+  encrypted passwords.
+- Folders that stay while empty; drag hosts and folders between folders.
+- Device web interfaces: the sign-in form is filled with the host's saved login (you press *Log in* yourself).
+- Terminal: background picture, editable highlight word lists with a violet “Info” group, right-click pastes when
+  copy on select is on.
+- SSH: a broken connection ends the session instead of freezing the tab; channels open with a 2 MiB window, so SNR
+  switches work; the resource monitor counts memory and CPU as htop does.
+- Report a problem: a GitHub issue with the version, Windows and the latest errors filled in.
+- Updates can require a release signature (`Update/signers.txt`); empty by default.
+- Animations (can be turned off), taskbar shortcuts keep their icon after updates.
+- Tests run before every release.
+
 ## 0.1.0-beta — 2026-10-29
 
 First public release.

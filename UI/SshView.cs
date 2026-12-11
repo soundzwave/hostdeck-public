@@ -11,6 +11,8 @@ sealed class SshView : TerminalView
     readonly MonitorBar bar = new() { Dock = DockStyle.Bottom, Visible = false };
     SshClient? client;
     ShellStream? shell;
+    /// <summary>The tunnel through the host's jump host, while connected through one.</summary>
+    JumpLease? via;
     Task writes = Task.CompletedTask;
     bool askCredentials;
     int monitorSession;
@@ -41,13 +43,20 @@ sealed class SshView : TerminalView
             SetState(TabState.Closed);
             return;
         }
-        Info(Lang.T("Connecting to {0}@{1}:{2}…", login.User, device.Host, SshLogin.Port(device)));
+        var jump = Jump.Of(device, Data);
+        Info(jump != null
+            ? Lang.T("Connecting to {0}@{1}:{2} via {3}…", login.User, device.Host, SshLogin.Port(device), jump.Title)
+            : Lang.T("Connecting to {0}@{1}:{2}…", login.User, device.Host, SshLogin.Port(device)));
 
         SshClient? c = null;
+        JumpLease? lease = null;
         try
         {
-            c = new SshClient(SshLogin.ConnectionInfo(device, login)) { KeepAliveInterval = TimeSpan.FromSeconds(30) };
+            if (jump != null) lease = await Jump.ForwardAsync(device, SshLogin.Port(device), Data, this, Info);
+            c = new ChannelWindow.Ssh(SshLogin.ConnectionInfo(device, login, lease)) { KeepAliveInterval = TimeSpan.FromSeconds(30) };
             c.HostKeyReceived += (_, a) => a.CanTrust = Invoke(() => SshLogin.VerifyHostKey(device, a, Data, FindForm(), Info));
+            var connected = c;
+            c.ErrorOccurred += (_, e) => ConnectionLost(session, connected, e.Exception);
 
             await Task.Run(c.Connect);
             var sh = await Task.Run(() => c.CreateShellStream("xterm-256color", Cols, Rows, 0, 0, 1 << 16));
@@ -55,10 +64,12 @@ sealed class SshView : TerminalView
             {
                 sh.Dispose();
                 c.Dispose();
+                lease?.Dispose();
                 return;
             }
             client = c;
             shell = sh;
+            via = lease;
             askCredentials = false;
             SetState(TabState.Connected);
             StartReader(sh, session, "ssh " + device.Host);
@@ -67,8 +78,15 @@ sealed class SshView : TerminalView
         catch (Exception ex)
         {
             c?.Dispose();
+            var refused = await Jump.DiagnoseAsync(lease);
+            lease?.Dispose();
             if (!IsCurrent(session)) return;
-            if (ex is SshAuthenticationException)
+            if (ex is JumpException || refused != null)
+            {
+                Info(refused ?? ex.Message, "error");
+                Info(Lang.T("Press Enter to retry."));
+            }
+            else if (ex is SshAuthenticationException)
             {
                 askCredentials = true;
                 Info(Lang.T("Authentication failed: {0}", ex.Message), "error");
@@ -81,6 +99,24 @@ sealed class SshView : TerminalView
             }
             SetState(TabState.Closed);
         }
+    }
+
+    /// <summary>
+    /// The connection broke without the shell closing: a reset, a link that stopped answering (found by the
+    /// keep-alive once TCP gives up), the jump host gone. SSH.NET reports it only here — the shell stream would
+    /// wait for data forever and the tab would look connected.
+    /// </summary>
+    async void ConnectionLost(int session, SshClient c, Exception error)
+    {
+        await Task.Delay(500); // a server that drops the connection after "exit" closes the shell first
+        UiAsync(() =>
+        {
+            if (!IsCurrent(session) || client != c) return;
+            _ = StopAsync();
+            Info(Lang.T("Connection to the host lost: {0}", error.Message), "error");
+            Info(Lang.T("Press Enter to reconnect."));
+            SetState(TabState.Closed);
+        });
     }
 
     protected override void Write(byte[] bytes)
@@ -201,7 +237,7 @@ sealed class SshView : TerminalView
     /// <summary>A second connection for the monitor: the remembered host key only, no prompts.</summary>
     async Task<SshClient?> ConnectQuietlyAsync(Login login)
     {
-        var c = new SshClient(SshLogin.ConnectionInfo(device, login)) { KeepAliveInterval = TimeSpan.FromSeconds(30) };
+        var c = new ChannelWindow.Ssh(SshLogin.ConnectionInfo(device, login, via)) { KeepAliveInterval = TimeSpan.FromSeconds(30) };
         c.HostKeyReceived += (_, a) => a.CanTrust = SshLogin.IsKnownHostKey(device, a, Data);
         try
         {
@@ -220,18 +256,21 @@ sealed class SshView : TerminalView
         if (!Data.Settings.HostMonitor) bar.Visible = false;
     }
 
-    protected override Task StopAsync()
+    protected override async Task StopAsync()
     {
         EndSessions();
         var c = client;
         var sh = shell;
+        var v = via;
         client = null;
         shell = null;
-        if (c == null && sh == null) return Task.CompletedTask;
-        return Task.Run(() =>
-        {
-            try { sh?.Dispose(); } catch { }
-            try { c?.Dispose(); } catch { }
-        });
+        via = null;
+        if (c != null || sh != null)
+            await Task.Run(() =>
+            {
+                try { sh?.Dispose(); } catch { }
+                try { c?.Dispose(); } catch { }
+            });
+        v?.Dispose(); // after the session: the tunnel's last user also closes the jump connection
     }
 }

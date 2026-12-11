@@ -30,6 +30,8 @@ static class Theme
     public static readonly Color Serial = Color.FromArgb(0xe8, 0x7f, 0xb8);
     public static readonly Color Sftp = Color.FromArgb(0x5f, 0xd3, 0xb4);
     public static readonly Color Web = Color.FromArgb(0x8c, 0x9e, 0xff);
+    public static readonly Color Diag = Color.FromArgb(0xa6, 0xd8, 0x5b);
+    public static readonly Color Servers = Color.FromArgb(0xff, 0xd1, 0x66);
     public static readonly Color MultiExec = Color.FromArgb(0xf5, 0xa6, 0x23);
     public static readonly Color Busy = Color.FromArgb(0xe6, 0xb4, 0x50);
     public static readonly Color Idle = Color.FromArgb(0x6b, 0x70, 0x79);

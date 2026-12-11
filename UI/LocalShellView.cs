@@ -12,7 +12,7 @@ sealed record LocalShell(string Id, string Title, string CommandLine)
         if (pwsh != null) list.Add(new LocalShell("pwsh", "PowerShell 7", $"\"{pwsh}\" -NoLogo"));
         var system = Environment.GetFolderPath(Environment.SpecialFolder.System);
         list.Add(new LocalShell("powershell", "Windows PowerShell", $"\"{Path.Combine(system, "WindowsPowerShell", "v1.0", "powershell.exe")}\" -NoLogo"));
-        list.Add(new LocalShell("cmd", Lang.T("Command Prompt"),$"\"{Environment.GetEnvironmentVariable("ComSpec") ?? Path.Combine(system, "cmd.exe")}\""));
+        list.Add(new LocalShell("cmd", Lang.T("Command Prompt"), $"\"{Environment.GetEnvironmentVariable("ComSpec") ?? Path.Combine(system, "cmd.exe")}\""));
         return list;
     }
 

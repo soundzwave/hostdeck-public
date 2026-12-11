@@ -20,6 +20,8 @@ sealed class SftpView : UserControl, ITabContent
     readonly System.Windows.Forms.Timer progressTimer = new() { Interval = 250 };
     readonly List<Transfer> transfers = [];
     SftpClient? client;
+    /// <summary>The tunnel through the host's jump host, while connected through one.</summary>
+    JumpLease? via;
     bool askCredentials, queueRunning, listed;
     int generation, nextTransferId;
     string cwd = "/";
@@ -76,7 +78,10 @@ sealed class SftpView : UserControl, ITabContent
         Disconnect();
         var session = generation;
         SetState(TabState.Starting);
-        Status(Lang.T("Connecting to {0}:{1}…", Device.Host, SshLogin.Port(Device)), busy: true);
+        var jump = Jump.Of(Device, data);
+        Status(jump != null
+            ? Lang.T("Connecting to {0}:{1} via {2}…", Device.Host, SshLogin.Port(Device), jump.Title)
+            : Lang.T("Connecting to {0}:{1}…", Device.Host, SshLogin.Port(Device)), busy: true);
 
         var login = await Credentials.ResolveAsync(Device, data, FindForm(), askCredentials);
         if (session != generation || IsDisposed) return;
@@ -88,9 +93,12 @@ sealed class SftpView : UserControl, ITabContent
         }
 
         SftpClient? c = null;
+        JumpLease? lease = null;
         try
         {
-            c = new SftpClient(SshLogin.ConnectionInfo(Device, login))
+            if (jump != null)
+                lease = await Jump.ForwardAsync(Device, SshLogin.Port(Device), data, this, (text, level) => Status(text, busy: level != "error"));
+            c = new ChannelWindow.Sftp(SshLogin.ConnectionInfo(Device, login, lease))
             {
                 KeepAliveInterval = TimeSpan.FromSeconds(30),
                 OperationTimeout = TimeSpan.FromSeconds(30),
@@ -101,9 +109,11 @@ sealed class SftpView : UserControl, ITabContent
             if (session != generation || IsDisposed)
             {
                 c.Dispose();
+                lease?.Dispose();
                 return;
             }
             client = c;
+            via = lease;
             askCredentials = false;
             c.ErrorOccurred += (_, _) => UiAsync(() =>
             {
@@ -119,10 +129,13 @@ sealed class SftpView : UserControl, ITabContent
         catch (Exception ex)
         {
             c?.Dispose();
+            var refused = await Jump.DiagnoseAsync(lease);
+            lease?.Dispose();
             if (session != generation || IsDisposed) return;
             askCredentials = ex is SshAuthenticationException;
-            Status(ex switch
+            Status(refused ?? ex switch
             {
+                JumpException => ex.Message,
                 SshAuthenticationException => Lang.T("Authentication failed: {0}. Click “Connect” to enter the login and password again.", ex.Message),
                 SshException when ex.Message.Contains("subsystem", StringComparison.OrdinalIgnoreCase) =>
                     Lang.T("The device does not provide SFTP ({0}). An SSH terminal may still work.", ex.Message),
@@ -138,12 +151,15 @@ sealed class SftpView : UserControl, ITabContent
         generation++;
         foreach (var t in transfers.Where(t => !t.Finished)) t.Cancel.Cancel();
         var c = client;
+        var v = via;
         client = null;
+        via = null;
         if (c != null)
             _ = Task.Run(() =>
             {
                 try { c.Dispose(); } catch { }
-            });
+            }).ContinueWith(_ => v?.Dispose(), TaskScheduler.FromCurrentSynchronizationContext());
+        else v?.Dispose();
     }
 
     void Lost()

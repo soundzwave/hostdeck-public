@@ -76,7 +76,14 @@ static class WebPage
     {
         var core = (CoreWebView2)sender!;
         var name = new Uri(e.Request.Uri).AbsolutePath.TrimStart('/');
-        var stream = name == "lang.js" ? LangScript() : typeof(WebPage).Assembly.GetManifestResourceStream("web/" + name);
+        if (name.StartsWith("bg/", StringComparison.Ordinal))
+        {
+            e.Response = Backgrounds.Open(name[3..]) is { } picture
+                ? core.Environment.CreateWebResourceResponse(picture.Stream, 200, "OK", "Content-Type: " + picture.Mime)
+                : core.Environment.CreateWebResourceResponse(null, 404, "Not Found", "");
+            return;
+        }
+        var stream =name == "lang.js" ? LangScript() : typeof(WebPage).Assembly.GetManifestResourceStream("web/" + name);
         if (stream == null)
         {
             e.Response = core.Environment.CreateWebResourceResponse(null, 404, "Not Found", "");
@@ -107,7 +114,7 @@ static class WebPage
               const s = Object.prototype.hasOwnProperty.call(LANG_TABLE, en) ? LANG_TABLE[en] : en;
               return args.length ? s.replace(/\{(\d+)\}/g, (m, i) => (args[+i] ?? m)) : s;
             }
-            /** A count with its word: forms are "{0} host|{0} hosts" (translations may have one|few|many). */
+            /** A count with its word: forms are "{0} host|{0} hosts" (Russian has one|few|many). */
             function p(n, forms) {
               const all = t(forms).split('|');
               let i;
@@ -119,12 +126,14 @@ static class WebPage
             }
             /** Static markup: data-t (text), data-t-title, data-t-placeholder hold the English originals. */
             function applyLang(root = document) {
+              if (LANG === 'en') return;
               for (const el of root.querySelectorAll('[data-t]')) el.textContent = t(el.dataset.t);
               for (const el of root.querySelectorAll('[data-t-title]')) el.title = t(el.dataset.tTitle);
               for (const el of root.querySelectorAll('[data-t-placeholder]')) el.placeholder = t(el.dataset.tPlaceholder);
             }
             document.documentElement.lang = LANG;
-            document.addEventListener('DOMContentLoaded', () => applyLang());
+            if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => applyLang());
+            else applyLang();
             """;
         return new MemoryStream(System.Text.Encoding.UTF8.GetBytes(script));
     }

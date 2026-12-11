@@ -21,6 +21,10 @@ sealed class VncView : UserControl, ITabContent
     bool scale = true;
     int generation;
     TcpClient? tcp;
+    /// <summary>The tunnel through the host's jump host, while connected through one.</summary>
+    JumpLease? via;
+    /// <summary>The server sent something on this connection (it always talks first).</summary>
+    volatile bool received;
     Task writes = Task.CompletedTask;
 
     public Device Device { get; }
@@ -75,10 +79,12 @@ sealed class VncView : UserControl, ITabContent
                 Status("");
                 break;
             case "disconnected":
+                // A VNC server talks first: a tunnel that never connected is checked before it is closed.
+                var refused = !received && via != null ? via.Error ?? via.RefusedHint : null;
                 Hangup();
                 if (State != TabState.Closed)
                 {
-                    Status(Lang.T("Connection closed. Click or press Enter to reconnect."), retry: true);
+                    Status(refused != null ? refused + " " + Lang.T("Click or press Enter to retry.") : Lang.T("Connection closed. Click or press Enter to reconnect."), retry: true);
                     SetState(TabState.Closed);
                 }
                 break;
@@ -123,32 +129,42 @@ sealed class VncView : UserControl, ITabContent
         Hangup();
         var gen = ++generation;
         var port = Device.VncPort > 0 ? Device.VncPort : 5900;
+        var jump = Jump.Of(Device, data);
         SetState(TabState.Starting);
-        Status(Lang.T("Connecting to {0}:{1}…", Device.Host, port));
+        Status(jump != null
+            ? Lang.T("Connecting to {0}:{1} via {2}…", Device.Host, port, jump.Title)
+            : Lang.T("Connecting to {0}:{1}…", Device.Host, port));
         Post(new { t = "start", scale });
 
         var client = new TcpClient { NoDelay = true };
+        JumpLease? lease = null;
         try
         {
+            if (jump != null) lease = await Jump.ForwardAsync(Device, port, data, this, (text, _) => Status(text));
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            await client.ConnectAsync(Device.Host, port, timeout.Token);
+            await client.ConnectAsync(lease?.Host ?? Device.Host, lease?.Port ?? port, timeout.Token);
         }
         catch (Exception ex)
         {
             client.Dispose();
+            lease?.Dispose();
             if (gen != generation || IsDisposed) return;
             Post(new { t = "closed" });
             var reason = ex is OperationCanceledException ? Lang.T("no response") : ex.Message;
-            Status(Lang.T("Could not connect to {0}:{1}: {2}. Click or press Enter to retry.", Device.Host, port, reason), retry: true);
+            Status(ex is JumpException ? ex.Message + " " + Lang.T("Click or press Enter to retry.")
+                : Lang.T("Could not connect to {0}:{1}: {2}. Click or press Enter to retry.", Device.Host, port, reason), retry: true);
             SetState(TabState.Closed);
             return;
         }
         if (gen != generation || IsDisposed)
         {
             client.Dispose();
+            lease?.Dispose();
             return;
         }
         tcp = client;
+        via = lease;
+        received = false;
         Post(new { t = "open" });
         StartReader(client, gen);
     }
@@ -164,6 +180,7 @@ sealed class VncView : UserControl, ITabContent
                 int n;
                 while ((n = stream.Read(buffer, 0, buffer.Length)) > 0)
                 {
+                    received = true;
                     bool schedule;
                     lock (inputLock)
                     {
@@ -221,13 +238,16 @@ sealed class VncView : UserControl, ITabContent
     {
         generation++;
         var client = tcp;
+        var v = via;
         tcp = null;
+        via = null;
         lock (inputLock)
         {
             pending.SetLength(0);
             flushQueued = false;
         }
         try { client?.Dispose(); } catch { }
+        v?.Dispose();
     }
 
     public void Reconnect() => Connect();

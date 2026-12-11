@@ -119,8 +119,8 @@ async function remove(items = selected()) {
   if (!items.length) return;
   const folders = items.filter(e => e.dir).length;
   const title = items.length === 1 ? t('Delete “{0}”?', items[0].name) : t('Delete {0}?', p(items.length, '{0} item|{0} items'));
-  const text = folders ? t('Folders are deleted with all their contents.') + ' ' : '';
-  if (!await confirmBox(title, text + t('This cannot be undone.'), t('Delete'))) return;
+  const text = (folders ? t('Folders are deleted with all their contents.') + ' ' : '') + t('This cannot be undone.');
+  if (!await confirmBox(title, text, t('Delete'))) return;
   post({ t: 'delete', names: items.map(e => e.name), dirs: items.filter(e => e.dir).map(e => e.name) });
 }
 
@@ -166,7 +166,7 @@ function renderTransfers() {
       ? `<button class="icon-btn" data-cancel="${x.id}" title="${esc(t('Cancel transfer'))}">${icon('x')}</button>`
       : x.state === 'ok' && !x.up ? `<button class="icon-btn" data-reveal="${x.id}" title="${esc(t('Show in folder'))}">${icon('folder')}</button>` : '';
     return `<div class="tr ${x.state}"><span class="dirn" title="${esc(x.up ? t('Uploading') : t('Downloading'))}">${x.up ? '↑' : '↓'}</span>` +
-      `<div class="nm" title="${esc(x.name)}">${esc(x.name)}${x.folder && x.files ? `<small>${esc(p(x.files, '{0} file|{0} files'))}</small>` : ''}</div>` +
+      `<div class="nm" title="${esc(x.name)}">${esc(x.name)}${x.folder && x.files ? `<small>${p(x.files, '{0} file|{0} files')}</small>` : ''}</div>` +
       `<div class="pbar"><i style="width:${pct.toFixed(1)}%"></i></div><div class="info" title="${esc(info)}">${esc(info)}</div>${action}</div>`;
   }).join('');
 }

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="ru">
 <head>
 <meta charset="utf-8">
 <link rel="stylesheet" href="home.css">
@@ -61,7 +61,7 @@
 <div class="sftp">
   <header class="bar">
     <button class="icon-btn" id="up" title="Up (Backspace)" data-t-title="Up (Backspace)"><svg class="i" data-icon="up"></svg></button>
-    <button class="icon-btn" id="refresh" title="Refresh (F5)" data-t-title="Refresh (F5)"><svg class="i" data-icon="refresh"></svg></button>
+    <button class="icon-btn" id="refresh" title="Reload (F5)" data-t-title="Reload (F5)"><svg class="i" data-icon="refresh"></svg></button>
     <label class="path"><svg class="i" data-icon="folder"></svg><input id="path" spellcheck="false" autocomplete="off" title="Path on the device; Enter to go there" data-t-title="Path on the device; Enter to go there"></label>
     <button class="btn small" id="mkdir" title="New folder" data-t-title="New folder"><svg class="i" data-icon="plus"></svg><span data-t="Folder">Folder</span></button>
     <button class="btn small" id="upload" title="Upload files to this folder (or drag them from Explorer)" data-t-title="Upload files to this folder (or drag them from Explorer)"><svg class="i" data-icon="upload"></svg><span data-t="Upload">Upload</span></button>
@@ -71,9 +71,9 @@
   <div class="status hidden" id="status"><span class="spin hidden" id="spin"></span><span id="status-text"></span>
     <button class="btn small primary hidden" id="retry" data-t="Connect">Connect</button></div>
   <div class="list" id="list" tabindex="0">
-    <div class="head"><span data-sort="name" data-t="File name">File name</span><span class="r" data-sort="size" data-t="Size">Size</span><span data-sort="mtime" data-t="Modified">Modified</span><span data-t="Permissions">Permissions</span></div>
+    <div class="head"><span data-sort="name" data-t="Name">Name</span><span class="r" data-sort="size" data-t="Size">Size</span><span data-sort="mtime" data-t="Modified">Modified</span><span data-t="Permissions">Permissions</span></div>
     <div id="rows"></div>
-    <div class="empty hidden" id="empty"><div class="big" data-t="The folder is empty">The folder is empty</div><div data-t="Drag files here from Explorer to upload them.">Drag files here from Explorer to upload them.</div></div>
+    <div class="empty hidden" id="empty"><div class="big" data-t="This folder is empty">This folder is empty</div><div data-t="Drag files here from Explorer to upload them.">Drag files here from Explorer to upload them.</div></div>
   </div>
   <div class="transfers hidden" id="transfers">
     <div class="thead"><b data-t="Transfers">Transfers</b><span id="tsum"></span><button class="btn small" id="clear" data-t="Clear finished">Clear finished</button></div>

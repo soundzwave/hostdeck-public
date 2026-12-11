@@ -27,6 +27,7 @@ const clean = s => String(s).replace(/[\x00-\x1f\x7f-\x9f]/g, ' ');
 
 function info(text, level) {
   const color = level === 'error' ? '31' : level === 'ok' ? '32' : '90';
+  flushHeld();
   term.write(`\r\n\x1b[${color}m${clean(text)}\x1b[0m\r\n`);
 }
 
@@ -52,8 +53,21 @@ function setFontSize(size) {
 }
 
 // Output is decoded here (not by xterm) so the highlighter sees text; stream mode keeps split UTF-8 intact.
+// While lines pour in, the highlighter keeps the unfinished one back until the next piece; once the output
+// pauses for 50 ms (the prompt at the end), it goes out.
 const decoder = new TextDecoder('utf-8');
-const write = b64 => term.write(Highlighter.process(decoder.decode(bytes(b64), { stream: true })));
+let heldTimer = 0;
+function flushHeld() {
+  clearTimeout(heldTimer);
+  heldTimer = 0;
+  const t = Highlighter.flush();
+  if (t) term.write(t);
+}
+function write(b64) {
+  clearTimeout(heldTimer);
+  term.write(Highlighter.process(decoder.decode(bytes(b64), { stream: true })));
+  heldTimer = Highlighter.holding() ? setTimeout(flushHeld, 50) : 0;
+}
 
 // ── snippet picker (Ctrl+Shift+S): the chosen snippet is typed by the C# side, so MultiExec repeats it ──
 let snippets = [], multiExec = false;
@@ -163,7 +177,36 @@ find.box.addEventListener('mousedown', e => {
   runFind(action);
 });
 
+// Background picture: a layer under the terminal; the terminal's default background turns transparent (same RGB,
+// so inverse text blends as before). Cells the device colours itself stay opaque.
+const BG_FITS = {
+  cover: ['cover', 'no-repeat'], contain: ['contain', 'no-repeat'], stretch: ['100% 100%', 'no-repeat'],
+  center: ['auto', 'no-repeat'], tile: ['auto', 'repeat'],
+};
+let bgKey = '';
+function applyBackground(b) {
+  const key = b ? JSON.stringify(b) : '';
+  if (key === bgKey) return;
+  bgKey = key;
+  const layer = document.getElementById('bg');
+  document.body.classList.toggle('with-bg', !!b);
+  // The usual selection colour is too close to a dimmed picture: a brighter blue instead.
+  term.options.theme = b
+    ? { ...theme, background: theme.background + '00', selectionBackground: '#4f8cff99', selectionInactiveBackground: '#4f8cff66' }
+    : theme;
+  if (!b) { layer.removeAttribute('style'); return; }
+  const [size, repeat] = BG_FITS[b.fit] || BG_FITS.cover;
+  // Blur softens the edges too: the layer reaches past the window so they stay out of sight.
+  const blur = Math.max(0, Math.min(30, b.blur | 0));
+  Object.assign(layer.style, {
+    backgroundImage: `url("${encodeURI(b.url)}")`, backgroundSize: size, backgroundRepeat: repeat,
+    opacity: Math.max(5, Math.min(100, b.opacity)) / 100,
+    filter: blur ? `blur(${blur}px)` : '', inset: blur ? `${-2 * blur}px` : '0',
+  });
+}
+
 function applyConfig(cfg) {
+  applyBackground(cfg.background || null);
   snippets = cfg.snippets || [];
   multiExec = !!cfg.multiExec;
   if (!snip.box.classList.contains('hidden')) renderSnippets();
@@ -237,11 +280,13 @@ function init(cfg) {
   term.attachCustomKeyEventHandler(onKey);
   new ResizeObserver(scheduleFit).observe(el);
 
-  // Windows Terminal style: right click copies the selection, or pastes when nothing is selected.
+  // Right click pastes. With copy-on-select the selection is already in the clipboard, so select + right
+  // click pastes it (PuTTY, MobaXterm). Without it, Windows Terminal style: a selection is copied instead.
   el.addEventListener('contextmenu', e => {
     e.preventDefault();
-    if (term.hasSelection()) { copySelection(); term.clearSelection(); }
-    else post({ t: 'paste' });
+    if (!copyOnSelect && term.hasSelection()) { copySelection(); term.clearSelection(); return; }
+    term.clearSelection();
+    post({ t: 'paste' });
   });
   el.addEventListener('wheel', e => {
     if (!e.ctrlKey) return;

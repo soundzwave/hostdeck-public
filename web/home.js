@@ -2,8 +2,8 @@
 
 // Hosts tab: cards, keychain, known hosts, settings. State comes from HomeView (C#) as {t:'state'};
 // actions go back as messages. Shared helpers are in common.js; navigation is in the sidebar.
-let S = { devices: [], credentials: [], knownHosts: [], settings: {}, vault: {}, shells: [], version: '' };
-const ui = { page: 'hosts', folder: '', query: '', view: 'grid', sel: null, results: [] };
+let S = { devices: [], folders: [], credentials: [], knownHosts: [], settings: {}, vault: {}, shells: [], version: '' };
+const ui = { page: 'hosts', folder: '', query: '', view: 'grid', sel: null, results: [], shown: '' };
 try { ui.view = localStorage.getItem('view') || 'grid'; } catch { }
 
 host?.addEventListener('message', ev => {
@@ -21,9 +21,39 @@ host?.addEventListener('message', ev => {
 
 // ── rendering ──
 function renderAll() {
-  $('#groups-list').innerHTML = allGroups().map(g => `<option value="${esc(g)}">`).join('');
+  document.body.classList.toggle('still', S.settings.animations === false);
+  shimmer();
+  const groups = allGroups();
+  // The open folder went away (deleted, renamed, its last host moved out): show the nearest one still there.
+  while (ui.folder && !groups.includes(ui.folder)) ui.folder = parentPath(ui.folder);
+  $('#groups-list').innerHTML = groups.map(g => `<option value="${esc(g)}">`).join('');
   renderPage();
 }
+
+// The background glow drifts and shifts hue (home.css .aurora). A timer moves it four times a second instead of a
+// CSS animation: a running animation keeps the compositor drawing 60 frames a second, 10–20% of a core here, the
+// timer about 1.5%. A step of a pixel or two in a blurry glow does not show. Stops while the page is not on screen.
+const aurora = { start: performance.now(), timer: 0 };
+function shimmer() {
+  const still = document.body.classList.contains('still');
+  const run = !still && document.visibilityState === 'visible';
+  if (run === !!aurora.timer) return;
+  if (run) {
+    moveAurora();
+    aurora.timer = setInterval(moveAurora, 250);
+    return;
+  }
+  clearInterval(aurora.timer);
+  aurora.timer = 0;
+  if (still) $('.aurora').style.transform = $('.aurora').style.filter = '';
+}
+function moveAurora() {
+  const t = (performance.now() - aurora.start) / 1000, el = $('.aurora');
+  el.style.transform = `translate3d(${6 * Math.sin(t / 6.1)}%, ${4 * Math.sin(t / 4.7 + 1)}%, 0) ` +
+    `rotate(${7 * Math.sin(t / 8.3)}deg) scale(${1 + .04 * Math.sin(t / 5.9)})`;
+  el.style.filter = `hue-rotate(${45 * Math.sin(t / 5.5)}deg)`;
+}
+document.addEventListener('visibilitychange', shimmer);
 
 function renderPage() {
   if (ui.page === 'hosts') renderHosts();
@@ -34,6 +64,7 @@ function renderPage() {
 }
 
 function go(page) {
+  if (page !== ui.page) ui.shown = ''; // coming back to the hosts page plays its entrance again
   ui.page = page;
   document.querySelectorAll('.page').forEach(p => p.classList.toggle('hidden', p.id !== 'page-' + page));
   document.querySelectorAll('.actions[data-for]').forEach(a => a.classList.toggle('hidden', a.dataset.for !== page));
@@ -45,7 +76,7 @@ function go(page) {
   renderPage();
 }
 
-const allGroups = () => [...new Set(S.devices.map(d => d.group).filter(Boolean))].sort(cmp);
+const allGroups = () => allFolderPaths(S.devices, S.folders).sort(cmp);
 
 function folderChildren(path) {
   const prefix = path ? path + '/' : '';
@@ -55,11 +86,17 @@ function folderChildren(path) {
     const name = d.group.slice(prefix.length).split('/')[0];
     counts.set(name, (counts.get(name) || 0) + 1);
   }
+  // Empty folders made with "New folder" (or folders with only empty ones inside)
+  for (const f of S.folders || []) {
+    if (!f.startsWith(prefix) || f === path) continue;
+    const name = f.slice(prefix.length).split('/')[0];
+    if (!counts.has(name)) counts.set(name, 0);
+  }
   return [...counts].map(([name, count]) => ({ name, full: prefix + name, count })).sort((a, b) => cmp(a.name, b.name));
 }
 
 const matches = (d, w) => [d.title, d.host, d.group, d.effectiveUser, d.notes].some(v => v && v.toLowerCase().includes(w));
-const looksLikeTarget = s => s && (isUrl(s) || (!/\s/.test(s) && /^[\w.\-:@\[\]]+$/.test(s)));
+const looksLikeTarget = t => t && (isUrl(t) || (!/\s/.test(t) && /^[\w.\-:@\[\]]+$/.test(t)));
 
 function renderHosts() {
   const raw = ui.query.trim(), q = raw.toLowerCase();
@@ -93,8 +130,8 @@ function renderHosts() {
 
   $('#groups-block').classList.toggle('hidden', !folders.length);
   $('#groups').innerHTML = folders.map(f =>
-    `<div class="card" data-folder="${esc(f.full)}"><div class="tile folder">${icon('folder')}</div>` +
-    `<div class="meta"><div class="name">${esc(f.name)}</div><div class="sub">${p(f.count, '{0} host|{0} hosts')}</div></div></div>`).join('');
+    `<div class="card" data-folder="${esc(f.full)}" draggable="true"><div class="tile folder">${icon('folder')}</div>` +
+    `<div class="meta"><div class="name">${esc(f.name)}</div><div class="sub">${f.count ? p(f.count, '{0} host|{0} hosts') : t('empty')}</div></div></div>`).join('');
   $('#hosts-block').classList.toggle('hidden', !hosts.length);
   $('#hosts-title').textContent = q ? t('Search results') : t('Hosts');
   $('#hosts').className = ui.view === 'list' ? 'list' : 'grid';
@@ -108,9 +145,16 @@ function renderHosts() {
       ? `<div class="big">${t('No hosts yet')}</div><div>${t('Add a host or import from WinBox and MobaXterm.')}</div>
          <button class="btn primary" data-empty="new">${icon('plus')}${t('New host')}</button> <button class="btn" data-empty="import">${icon('download')}${t('Import')}</button>`
       : q ? `<div class="big">${t('Nothing found')}</div><div>${direct ? t('You can connect directly with the buttons above.') : ''}</div>`
-        : `<div class="big">${t('This folder is empty')}</div>`;
+        : `<div class="big">${t('This folder is empty')}</div><div>${t('Drag hosts here from other folders, or add a new one.')}</div>
+           <button class="btn primary" data-empty="new">${icon('plus')}${t('New host')}</button>`;
 
   document.querySelectorAll('#view-toggle button').forEach(b => b.classList.toggle('on', b.dataset.view === ui.view));
+  // Cards come in one after another when a folder or the view opens, not on every refresh (status, sessions) or keystroke.
+  const shown = [ui.folder, ui.view, q ? 'search' : ''].join('|');
+  if (shown !== ui.shown) {
+    ui.shown = shown;
+    enter(document.querySelectorAll('#groups > .card, #hosts > *'));
+  }
   markSelection();
 }
 
@@ -119,11 +163,11 @@ const hostActions = d =>
   `<button class="icon-btn" data-act="edit" title="${t('Edit')}">${icon('edit')}</button></div>`;
 
 const hostCard = d =>
-  `<div class="card" data-host="${d.id}">${tile(d)}<div class="meta"><div class="name">${esc(d.title)}</div>` +
+  `<div class="card" data-host="${d.id}" draggable="true">${tile(d)}<div class="meta"><div class="name">${esc(d.title)}</div>` +
   `<div class="sub">${[d.title !== d.host ? d.host : '', PROTO[d.preferred], connectInfo(d)].filter(Boolean).map(esc).join(' · ')}</div></div>${hostActions(d)}</div>`;
 
 const hostRow = d =>
-  `<div class="row" data-host="${d.id}">${tile(d, true)}<div class="name">${esc(d.title)}</div><div class="c">${esc(d.host)}</div>` +
+  `<div class="row" data-host="${d.id}" draggable="true">${tile(d, true)}<div class="name">${esc(d.title)}</div><div class="c">${esc(d.host)}</div>` +
   `<div><span class="chip p-${d.preferred}">${PROTO[d.preferred]}</span></div><div class="c">${esc(connectInfo(d) || '—')}</div>` +
   `<div class="c">${esc(d.group || '—')}</div>${hostActions(d)}</div>`;
 
@@ -138,7 +182,7 @@ function renderKeychain() {
     ? banner(t('Password vault not created'),
         (v.legacy ? t('{0} from the previous version will move into it.', p(v.legacy, '{0} saved password|{0} saved passwords')) + ' ' : '') +
         t('Passwords and SSH keys are stored encrypted (AES-256) and unlocked with the master password or Windows Hello.'), 'setup', t('Create vault'))
-    : !v.unlocked ? banner(t('Vault is locked'), t('Logins are visible; passwords and keys after unlocking.'), 'unlock', v.hello ? t('Unlock · Windows Hello') : t('Unlock'))
+    : !v.unlocked ? banner(t('Vault locked'), t('Logins are visible; passwords and keys after unlocking.'), 'unlock', v.hello ? t('Unlock · Windows Hello') : t('Open'))
     : '';
   const creds = [...S.credentials].sort((a, b) => (b.isDefault - a.isDefault) || cmp(a.name, b.name));
   $('#creds').innerHTML = creds.length ? creds.map(c => {
@@ -216,10 +260,6 @@ function renderSettings() {
   }
   const opt = (value, text, cur) => `<option value="${value}" ${String(value) === String(cur) ? 'selected' : ''}>${text}</option>`;
   page.innerHTML = vaultSection() + `
-    <div class="section"><h3>${t('Language')}</h3>
-      <div class="setting"><div class="label">${t('Interface language')}<small>${t('Applies after Hostdeck restarts.')}</small></div>
-        <select class="in" style="width:300px" data-set="language">${(S.languages || []).map(l => opt(l.code, esc(l.name), st.language)).join('')}</select></div>
-    </div>
     <div class="section"><h3>${t('Connection')}</h3>
       <div class="setting"><div class="label">${t('Double-click on a host')}<small>${t('If a host has its own choice, that one is used.')}</small></div>
         <select class="in" style="width:410px" data-set="doubleClick">${opt('Auto', t('Auto: MikroTik → WinBox, Windows → RDP, others → SSH'), st.doubleClick)}${opt('Ssh', t('Always SSH'), st.doubleClick)}${opt('WinBox', t('Always WinBox'), st.doubleClick)}</select></div>
@@ -237,11 +277,20 @@ function renderSettings() {
       <div class="setting"><div class="label">${t('Font')}</div><input class="in" style="width:300px" list="fonts-list" data-set="fontFamily" value="${esc(st.fontFamily)}"></div>
       <div class="setting"><div class="label">${t('Font size')}</div><input class="in short" type="number" min="7" max="40" data-set="fontSize" value="${st.fontSize}"></div>
       <div class="setting"><div class="label">${t('Scrollback lines')}</div><input class="in short" type="number" min="1000" max="200000" step="1000" data-set="scrollback" value="${st.scrollback}"></div>
-      <div class="setting"><div class="label">${t('Copy on select')}<small>${t('With a selection, Ctrl+C copies; Ctrl+V / Shift+Insert / right-click pastes.')}</small></div>${toggle('copyOnSelect', st.copyOnSelect)}</div>
+      <div class="setting"><div class="label">${t('Copy on select')}<small>${t('Selected text goes straight to the clipboard and right-click pastes. When off, right-click copies the selection, or pastes when nothing is selected. With a selection, Ctrl+C always copies; Ctrl+V and Shift+Insert paste.')}</small></div>${toggle('copyOnSelect', st.copyOnSelect)}</div>
       <div class="setting"><div class="label">${t('Resource monitor')}<small>${t('At the bottom of an SSH tab: CPU, memory, disk and uptime of MikroTik and Linux, plus load and network for Linux. Refreshes every 5 seconds while the tab is on screen.')}</small></div>${toggle('hostMonitor', st.hostMonitor)}</div>
     </div>
+    ${backgroundSection(st.background || {})}
+    <div class="section"><h3>${t('Interface')}</h3>
+      <div class="setting"><div class="label">Language · Язык<small>${st.language !== st.languageRunning
+          ? `${t('The new language takes effect after Hostdeck restarts.')} <a href="#" data-act="restart">${t('Restart now')}</a>`
+          : t('Takes effect after Hostdeck restarts; open tabs reopen if “Restore tabs” is on.')}</small></div>
+        <select class="in" style="width:300px" data-set="language">${(st.languages || []).map(l => opt(l.code, esc(l.name), st.language)).join('')}</select></div>
+      <div class="setting"><div class="label">${t('Animations')}<small>${t('Tabs slide apart and away smoothly, cards and folders unfold, menus and windows fade in, the connection dot pulses, and the Hosts tab background shimmers.')}</small></div>${toggle('animations', st.animations)}</div>
+    </div>
+    ${syncSection(st.sync || {})}
     <div class="section"><h3>${t('Session logging')}</h3><p>${t('Terminal output is saved as plain text, without colors or control sequences. To turn it on for one tab: tab menu → “Log to file”.')}</p>
-      <div class="setting"><div class="label">${t('Log all sessions')}<small>${t('Every new SSH, Telnet, serial port and local terminal tab goes to its own file named with the date and title.')}</small></div>${toggle('logSessions', st.logSessions)}</div>
+      <div class="setting"><div class="label">${t('Log all sessions')}<small>${t('Every new SSH, Telnet, COM and local terminal tab goes to its own file named with the date and title.')}</small></div>${toggle('logSessions', st.logSessions)}</div>
       <div class="setting"><div class="label">${t('Folder')}</div>
         <div class="with-btn" style="width:430px"><input class="in" data-set="logFolder" value="${esc(st.logFolder)}" placeholder="${esc(st.logFolderDefault)}">
         <button class="btn small" data-act="browse-logs">${t('Browse…')}</button><button class="btn small" data-act="open-logs">${t('Open')}</button></div></div>
@@ -251,19 +300,89 @@ function renderSettings() {
     <div class="section"><h3>${t('Import')}</h3><p>${t('Hosts from other programs. Addresses that already exist are unchecked by default.')}</p>
       <div class="setting"><div class="label">${t('Auto-import from MobaXterm')}<small>${t('On startup and whenever MobaXterm sessions change: new ones are added, changed ones are updated. Hosts deleted here do not come back.')}</small></div>${toggle('mobaAutoImport', st.mobaAutoImport)}</div>
       <div class="setting"><div class="label">${t('MobaXterm sessions file')}<small>${st.mobaFound ? esc(st.mobaFound) : t('not found')}</small></div>
-        <div class="with-btn" style="width:430px"><input class="in" data-set="mobaPath" value="${esc(st.mobaPath)}" placeholder="${t('file of the installed MobaXterm')}">
+        <div class="with-btn" style="width:430px"><input class="in" data-set="mobaPath" value="${esc(st.mobaPath)}" placeholder="${t('the installed MobaXterm\'s file')}">
         <button class="btn small" data-act="browse-moba">${t('Browse…')}</button><button class="btn small" data-import="mobasync">${t('Sync')}</button></div></div>
       <div class="buttons" style="margin-top:12px"><button class="btn" data-import="winbox">${icon('download')}${t('WinBox address book')}</button>
       <button class="btn" data-import="moba">${icon('download')}${t('MobaXterm sessions')}</button>
-      <button class="btn" data-import="capture">${icon('window')}${t('Capture open WinBox windows')}</button></div>
+      <button class="btn" data-import="putty">${icon('download')}${t('PuTTY sessions')}</button>
+      <button class="btn" data-import="rdm">${icon('download')}Remote Desktop Manager</button>
+      <button class="btn" data-import="csv">${icon('download')}${t('CSV table')}</button>
+      <button class="btn" data-import="capture">${icon('window')}${t('Capture open WinBox windows')}</button>
+      <button class="btn" data-import="duplicates" title="${t('Hosts with the same address: keep one (completed from the others) or all of them')}">${icon('copy')}${t('Address matches…')}</button></div>
     </div>
     ${updateSection(S.update || {})}
-    <div class="section" id="about-section"><h3>${t('About')}</h3>
-      <p>Hostdeck ${esc(S.version)} — ${t('SSH, SFTP, Telnet, serial port, WinBox, RDP, VNC, device web interfaces and local terminals in tabs.')}</p>
+    ${reportSection(S.report || {})}
+    <div class="section" id="about-section"><h3>${t('About')}</h3><p>${t('Hostdeck {0} — SSH, SFTP, Telnet, COM port, WinBox, RDP, VNC, web interfaces and local terminals in tabs.', esc(S.version))}<br>${t('Settings: {0}', `<span class="mono">${esc(S.configPath)}</span>`)}</p>
       <p>${t('Authors: {0} and {1}.', 'soundzwave', 'Claude (Anthropic)')} ${t('Open source under the MIT License.')}</p>
-      <div class="buttons"><button class="btn" data-act="open-project">${icon('link')}${t('Project on GitHub')}</button></div>
-      <p>${t('Settings folder:')} <span class="mono">${esc(S.configPath)}</span></p></div>`;
+      <div class="buttons"><button class="btn" data-act="open-project">${icon('link')}${t('Project on GitHub')}</button></div></div>`;
   updateHighlightPreview();
+  updateBackgroundPreview();
+}
+
+const BG_FITS = {
+  cover: ['Fill', 'cover', 'no-repeat'], contain: ['Fit', 'contain', 'no-repeat'],
+  stretch: ['Stretch', '100% 100%', 'no-repeat'], center: ['Center', 'auto', 'no-repeat'], tile: ['Tile', 'auto', 'repeat'],
+};
+
+function backgroundSection(b) {
+  const opt = (value, text) => `<option value="${value}" ${value === b.fit ? 'selected' : ''}>${text}</option>`;
+  const range = (key, min, max, step, value, unit) =>
+    `<div class="range"><input type="range" min="${min}" max="${max}" step="${step}" data-set="${key}" value="${value}"><span>${value}${unit}</span></div>`;
+  return `<div class="section" id="bg-section"><h3>${t('Terminal background')}</h3>
+    <p>${t('A picture behind the text of SSH, Telnet, COM port and local terminals, as in Windows Terminal. It is kept on this computer: sync does not carry it.')}</p>
+    <div class="setting"><div class="label">${t('Picture')}<small>${b.url ? esc(b.name || '') : t('none · JPEG, PNG, GIF, WebP or BMP up to {0} MB', b.maxMb)}</small></div>
+      <div class="buttons"><button class="btn small" data-act="pick-bg">${b.url ? t('Change…') : t('Choose…')}</button>${
+        b.url ? `<button class="btn small" data-act="clear-bg">${t('Remove')}</button>` : ''}</div></div>
+    ${b.url ? `
+    <div class="setting"><div class="label">${t('Visibility')}<small>${t('Lower — a darker picture and easier-to-read text.')}</small></div>${range('backgroundOpacity', 5, 100, 5, b.opacity, '%')}</div>
+    <div class="setting"><div class="label">${t('Blur')}</div>${range('backgroundBlur', 0, 30, 1, b.blur, ' px')}</div>
+    <div class="setting"><div class="label">${t('Placement')}</div>
+      <select class="in" style="width:220px" data-set="backgroundFit">${Object.entries(BG_FITS).map(([k, [label]]) => opt(k, t(label))).join('')}</select></div>
+    <div class="bg-preview" data-url="${esc(b.url)}"><div class="bg-layer"></div><div class="hl-preview" id="bg-preview-text"></div></div>` : ''}
+  </div>`;
+}
+
+/** The preview takes what is in the form right now (saving waits half a second). */
+function updateBackgroundPreview() {
+  const section = $('#bg-section'), box = section?.querySelector('.bg-preview');
+  if (!box) return;
+  const val = key => section.querySelector(`[data-set="${key}"]`).value;
+  for (const r of section.querySelectorAll('.range')) {
+    const input = r.querySelector('input');
+    r.querySelector('span').textContent = input.value + (input.dataset.set === 'backgroundBlur' ? ' px' : '%');
+  }
+  const [, size, repeat] = BG_FITS[val('backgroundFit')] || BG_FITS.cover;
+  const blur = +val('backgroundBlur');
+  Object.assign(box.querySelector('.bg-layer').style, {
+    backgroundImage: `url("${encodeURI(box.dataset.url)}")`, backgroundSize: size, backgroundRepeat: repeat,
+    opacity: +val('backgroundOpacity') / 100, filter: blur ? `blur(${blur}px)` : '', inset: blur ? `${-2 * blur}px` : '0',
+  });
+  const text = $('#bg-preview-text');
+  if (!text.innerHTML) text.innerHTML = HL_SAMPLE.map(line => Highlighter.toHtml(line, S.settings.highlight)).join('<br>');
+}
+
+function syncSection(y) {
+  const computers = (y.computers || []).map(c => esc(c.name) + (c.me ? ' ' + t('(this one)') : '')).join(', ');
+  const state = !y.enabled ? t('Off.')
+    : y.error ? `<span style="color:var(--bad)">${esc(y.error)}</span>`
+    : y.last ? t('Synced at {0} · computers: {1}', esc(y.last), computers)
+    : t('Preparing…');
+  const secrets = {
+    Shared: t('Passwords and SSH keys are synced, encrypted with the master password.'),
+    Locked: t('Passwords are synced while the vault is unlocked.'),
+    NeedJoin: t('Passwords from the other computers are not connected yet: their vault’s master password is needed.'),
+    None: t('There is no password vault: hosts are synced without passwords.'),
+  }[y.secrets] || '';
+  return `<div class="section" id="sync-section"><h3>${t('Sync')}</h3>
+    <p>${t('Hosts, accounts, snippets, known host keys and personal settings stay the same on all your computers. Each computer writes its own file to a shared folder; passwords and keys are stored there only encrypted. The window, open tabs and program paths stay per computer.')}</p>
+    <div class="setting"><div class="label">${t('Sync between computers')}<small>${state}</small></div>${toggle('syncEnabled', y.enabled)}</div>
+    <div class="setting"><div class="label">${t('Folder')}<small>${t('The same folder on every computer, for example in OneDrive.')}</small></div>
+      <div class="with-btn" style="width:430px"><input class="in" data-set="syncFolder" value="${esc(y.folder)}" placeholder="${esc(y.defaultFolder || t('choose a folder'))}">
+      <button class="btn small" data-act="browse-sync">${t('Browse…')}</button></div></div>
+    ${y.enabled ? `<div class="setting"><div class="label">${t('Passwords')}<small>${secrets}</small></div><div class="buttons">
+      ${y.secrets === 'NeedJoin' ? `<button class="btn small primary" data-act="sync-join">${t('Connect the vault')}</button>` : ''}
+      <button class="btn small" data-act="sync-now">${icon('refresh')}${t('Sync now')}</button></div></div>` : ''}
+  </div>`;
 }
 
 function updateSection(u) {
@@ -276,7 +395,10 @@ function updateSection(u) {
   // Release notes are the CHANGELOG section: "- " items, `code`.
   const notes = u.available && u.notes ? `<div class="release-notes">${esc(u.notes).replace(/`([^`]+)`/g, '<code>$1</code>')}</div>` : '';
   return `<div class="section" id="update-section"><h3>${t('Updates')}</h3>
-    <p>${t('New versions are published on GitHub ({0}): Hostdeck downloads the MSI, verifies its SHA-256, installs it and starts again.', `<a href="#" data-act="open-releases">${t('project releases')}</a>`)}</p>
+    <p>${t(u.signed
+      ? 'New versions are published on GitHub ({0}): Hostdeck downloads the MSI, verifies its SHA-256 and signature, installs it and starts again. A file with another signature or none is not installed.'
+      : 'New versions are published on GitHub ({0}): Hostdeck downloads the MSI, verifies its SHA-256, installs it and starts again.',
+      `<a href="#" data-act="open-releases">${t('project releases')}</a>`)}</p>
     <div class="setting"><div class="label">Hostdeck ${esc(u.current || S.version)}<small>${state}</small></div><div class="buttons">
       <button class="btn small" data-act="update-check" ${u.checking ? 'disabled' : ''}>${icon('refresh')}${t('Check')}</button>
       ${u.available ? `<button class="btn small primary" data-act="update-install" ${u.progress != null || !u.hasMsi ? 'disabled' : ''}>${icon('download')}${t('Install {0}', esc(u.latest))}</button>` : ''}
@@ -286,25 +408,38 @@ function updateSection(u) {
   </div>`;
 }
 
-const HL_COLORS = ['red', 'green', 'yellow'];
+function reportSection(r) {
+  const log = r.errors
+    ? t('The error log has {0}, the latest at {1}.', p(r.errors, '{0} entry|{0} entries'), esc(r.last || ''))
+    : t('The error log is empty.');
+  return `<div class="section" id="report-section"><h3>${t('Report a problem')}</h3>
+    <p>${t('A new GitHub issue opens with the Hostdeck version, Windows and the latest error log entries filled in. Describe what happened and submit it. Issues are public: before submitting, remove addresses, names and anything else that should not be on the internet.')}</p>
+    <div class="setting"><div class="label">${t('Error log')}<small>${log}</small></div><div class="buttons">
+      ${r.errors ? `<button class="btn small" data-act="open-error-log">${t('Open the log')}</button>` : ''}
+      <button class="btn small primary" data-act="report-problem">${t('Report a problem')}</button>
+    </div></div>
+  </div>`;
+}
+
+const HL_GROUPS = { red: 'Bad', green: 'Good', yellow: 'Warning', violet: 'Info' };
 const HL_SAMPLE = [
   'ether1: link up, running=true disabled=false',
   'GigabitEthernet1/0/24 is down, line protocol is down (err-disabled)',
-  'BGP neighbor 192.0.2.1 established, peer 4C:5E:0C:12:34:56 reachable',
+  'interface Gi1/0/1 switchport mode trunk, native vlan 1; Gi1/0/2 access vlan 20',
+  'BGP neighbor 10.0.0.1 established, peer 4C:5E:0C:12:34:56 reachable',
   'warning: connection timed out, retry in 5s, CRC errors: 12',
 ];
 
 function highlightSection(h) {
   const words = color => h.rules.find(r => r.color === color)?.words || '';
   const c = Highlighter.colors;
-  const labels = { red: t('Bad'), green: t('Good'), yellow: t('Warning') };
   return `<div class="section" id="hl-section"><h3>${t('Terminal highlighting')}</h3>
     <p>${t('Words in SSH and local terminal output are colored. Text the device has colored itself and full-screen programs (vim, htop, mc) are left alone.')}</p>
     <div class="setting"><div class="label">${t('Highlight words')}</div>${toggle('highlight', h.enabled)}</div>
-    ${HL_COLORS.map(color =>
-      `<div class="setting"><div class="label"><span class="swatch" style="background:${c[color]}"></span>${labels[color]}<small>${t('comma-separated, phrases allowed')}</small></div>` +
+    ${Object.entries(HL_GROUPS).map(([color, label]) =>
+      `<div class="setting"><div class="label"><span class="swatch" style="background:${c[color]}"></span>${t(label)}<small>${t('comma-separated, phrases allowed')}</small></div>` +
       `<textarea class="in hl-words" data-set="hlWords:${color}" spellcheck="false">${esc(words(color))}</textarea></div>`).join('')}
-    <div class="setting"><div class="label">${t('IP addresses')} <span class="mono" style="color:${c.cyan}">192.0.2.1/24</span></div>${toggle('highlightIp', h.ip)}</div>
+    <div class="setting"><div class="label">${t('IP addresses')} <span class="mono" style="color:${c.cyan}">10.0.0.1/24</span></div>${toggle('highlightIp', h.ip)}</div>
     <div class="setting"><div class="label">${t('MAC addresses')} <span class="mono" style="color:${c.magenta}">4C:5E:0C:12:34:56</span></div>${toggle('highlightMac', h.mac)}</div>
     <div class="setting"><div class="label">${t('Interfaces')} <span class="mono" style="color:${c.blue}">ether1 · Gi1/0/24</span></div>${toggle('highlightInterfaces', h.iface)}</div>
     <div class="hl-preview" id="hl-preview"></div>
@@ -319,7 +454,7 @@ function updateHighlightPreview() {
   const on = key => section.querySelector(`[data-set="${key}"]`).checked;
   const cfg = {
     enabled: on('highlight'), ip: on('highlightIp'), mac: on('highlightMac'), iface: on('highlightInterfaces'),
-    rules: HL_COLORS.map(color => ({ color, words: section.querySelector(`[data-set="hlWords:${color}"]`).value })),
+    rules: Object.keys(HL_GROUPS).map(color => ({ color, words: section.querySelector(`[data-set="hlWords:${color}"]`).value })),
   };
   $('#hl-preview').innerHTML = HL_SAMPLE.map(line => Highlighter.toHtml(line, cfg)).join('<br>');
 }
@@ -335,10 +470,12 @@ function vaultSection() {
       (v.legacy ? ' ' + t('Found {0} from the previous version — they will move into the vault.', p(v.legacy, '{0} saved password|{0} saved passwords')) : '') +
       `</p><button class="btn primary" data-vault="setup">${t('Create vault')}</button></div>`;
   return `<div class="section" id="vault-section"><h3>${t('Password vault')}</h3><p>${v.unlocked ? t('Unlocked.') : t('Locked.')} ${t('The master password cannot be recovered — without it, saved passwords cannot be read.')}</p>
-    <div class="buttons" style="margin-bottom:8px">${v.unlocked ? `<button class="btn" data-vault="lock">${t('Lock')}</button>` : `<button class="btn primary" data-vault="unlock">${t('Unlock')}</button>`}
+    <div class="buttons" style="margin-bottom:8px">${v.unlocked ? `<button class="btn" data-vault="lock">${t('Lock')}</button>` : `<button class="btn primary" data-vault="unlock">${t('Open')}</button>`}
       <button class="btn" data-vault="change">${t('Change master password')}</button></div>
     <div class="setting"><div class="label">Windows Hello<small>${v.helloAvailable ? t('Unlock with a PIN, fingerprint or face.') : t('Not available on this computer.')}</small></div>${toggle('hello', v.hello, !v.helloAvailable)}</div>
-    <div class="setting"><div class="label">${t('Lock when idle')}</div><select class="in" style="width:170px" data-set="autoLockMinutes">${opt(5, p(5, '{0} minute|{0} minutes'))}${opt(15, p(15, '{0} minute|{0} minutes'))}${opt(30, p(30, '{0} minute|{0} minutes'))}${opt(60, p(1, '{0} hour|{0} hours'))}${opt(240, p(4, '{0} hour|{0} hours'))}${opt(0, t('never'))}</select></div>
+    <div class="setting"><div class="label">${t('Lock when idle')}</div><select class="in" style="width:170px" data-set="autoLockMinutes">${
+      opt(5, p(5, '{0} minute|{0} minutes'))}${opt(15, p(15, '{0} minute|{0} minutes'))}${opt(30, p(30, '{0} minute|{0} minutes'))}${
+      opt(60, p(1, '{0} hour|{0} hours'))}${opt(240, p(4, '{0} hour|{0} hours'))}${opt(0, t('never'))}</select></div>
     <div class="setting"><div class="label">${t('Lock with Windows')}<small>${t('Win+L or locking the session also locks the vault.')}</small></div>${toggle('lockWithWindows', st.lockWithWindows)}</div>
   </div>`;
 }
@@ -364,7 +501,7 @@ const field = (label, html) => `<div class="field"><label>${label}</label>${html
 const port = (label, name, value) => `<div><span>${label}</span><input class="in" type="number" min="1" max="65535" name="${name}" value="${value}"></div>`;
 const BAUD_RATES = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
 const SERIAL_FORMATS = ['8N1', '8E1', '8O1', '8N2', '7E1', '7O1', '7N1'];
-const FLOW = () => ({ None: t('None'), XonXoff: 'XON/XOFF', RtsCts: 'RTS/CTS' });
+const FLOW = { None: t('None'), XonXoff: 'XON/XOFF', RtsCts: 'RTS/CTS' };
 const options = (values, current, label = v => v) =>
   values.map(v => `<option value="${esc(String(v))}" ${String(v) === String(current) ? 'selected' : ''}>${esc(label(v))}</option>`).join('');
 
@@ -397,21 +534,20 @@ function editHost(id, duplicate, group) {
   const d = src ? { ...src } : {
     id: null, name: '', host: '', group: group ?? (ui.query ? '' : ui.folder), kind: 'MikroTik', protocol: 'Auto', sshPort: 22, winboxPort: 8291, rdpPort: 3389, vncPort: 5900,
     telnetPort: 23, webPort: 443, baudRate: 9600, serialFormat: '8N1', flowControl: 'None',
-    user: '', credentialId: null, hasPassword: false, keyFile: '', notes: '',
+    user: '', credentialId: null, hasPassword: false, keyFile: '', notes: '', jumpHostId: null,
   };
   if (duplicate) { d.id = null; d.name = t('{0} (copy)', src.title); d.hasPassword = false; }
   if (d.protocol === 'Auto' && isComPort(d.host)) d.protocol = 'Serial';
   const def = S.credentials.find(c => c.isDefault);
   const state = {};
   const serial = d.protocol === 'Serial';
-  const flow = FLOW();
   const body =
     `<div class="net">${field(t('Address'), `<input class="in" name="host" value="${esc(serial ? '' : d.host)}" placeholder="${t('IP or name, host:port allowed')}">`)}</div>` +
-    `<div class="com">${field(t('Serial port'), `<div class="serial-grid">` +
+    `<div class="com">${field(t('COM port'), `<div class="serial-grid">` +
       `<div><span>${t('Port')}</span><input class="in" name="comPort" list="com-list" value="${esc(serial ? d.host : '')}" placeholder="COM3"><datalist id="com-list"></datalist></div>` +
       `<div><span>${t('Baud rate')}</span><select class="in" name="baudRate">${options(BAUD_RATES, d.baudRate)}</select></div>` +
       `<div><span>${t('Format')}</span><select class="in" name="serialFormat">${options(SERIAL_FORMATS.includes(d.serialFormat) ? SERIAL_FORMATS : [d.serialFormat, ...SERIAL_FORMATS], d.serialFormat)}</select></div>` +
-      `<div><span>${t('Flow control')}</span><select class="in" name="flowControl">${options(Object.keys(flow), d.flowControl, f => flow[f])}</select></div>` +
+      `<div><span>${t('Flow control')}</span><select class="in" name="flowControl">${options(Object.keys(FLOW), d.flowControl, f => FLOW[f])}</select></div>` +
       `</div><div class="note" id="com-ports"></div>`)}</div>` +
     field(t('Name'), `<input class="in" name="name" value="${esc(d.name)}" placeholder="${t('how to show it in the list')}">`) +
     `<div class="cols">${field(t('Group'), `<input class="in" name="group" list="groups-list" value="${esc(d.group)}" placeholder="${t('no group')}">`)}` +
@@ -420,7 +556,12 @@ function editHost(id, duplicate, group) {
       `<button type="button" data-p="${p}" class="${p === d.protocol ? 'on' : ''}">${p === 'Auto' ? t('Auto') : PROTO[p]}</button>`).join('')}</div>`) +
     `<div class="net">${field(t('Ports'), `<div class="ports">${port('SSH', 'sshPort', d.sshPort)}${port('WinBox', 'winboxPort', d.winboxPort)}` +
       `${port('RDP', 'rdpPort', d.rdpPort)}${port('VNC', 'vncPort', d.vncPort)}${port('Telnet', 'telnetPort', d.telnetPort)}` +
-      `${port(t('Web'), 'webPort', d.webPort)}</div><div class="note">${t('Web: 80, 8080, 8000, 8008 are http, the rest are https.')}</div>`)}</div>` +
+      `${port(t('Web'), 'webPort', d.webPort)}</div><div class="note">${t('Web: 80, 8080, 8000, 8008 are http, the rest are https.')}</div>`)}` +
+    field(t('Connect via'), `<select class="in" name="jumpHostId"><option value="">${t('Directly')}</option>` +
+      S.devices.filter(x => x.id !== d.id && !isComPort(x.host)).sort((a, b) => a.title.localeCompare(b.title)).map(x =>
+        `<option value="${x.id}" ${x.id === d.jumpHostId ? 'selected' : ''}>${esc(x.title)}${x.group ? ' — ' + esc(x.group) : ''}</option>`).join('') +
+      `</select><div class="note">${t('Jump host: SSH, SFTP, Telnet, WinBox, RDP, VNC and web go through an SSH tunnel to the selected host.')} ` +
+      `${t('On MikroTik, forwarding is turned on with {0}.', '<span class="mono">/ip ssh set forwarding-enabled=local</span>')}</div>`) + `</div>` +
     `<div class="net"><h4>${t('Sign-in')}</h4>` +
     field(t('Account'), `<select class="in" name="credentialId"><option value="">${def ? t('Own credentials, otherwise “{0}”', esc(def.name)) : t('Own login and password')}</option>` +
       S.credentials.map(c => `<option value="${c.id}" ${c.id === d.credentialId ? 'selected' : ''}>${esc(c.name)}${c.user ? ' — ' + esc(c.user) : ''}</option>`).join('') + `</select>`) +
@@ -456,7 +597,7 @@ function editHost(id, duplicate, group) {
     dr.querySelector('#com-list').innerHTML = ports.map(p => `<option value="${esc(p.name)}">${esc(p.description)}</option>`).join('');
     dr.querySelector('#com-ports').textContent = ports.length
       ? t('Available now: {0}', ports.map(p => p.description ? `${p.name} (${p.description})` : p.name).join(', '))
-      : t('No serial ports right now — connect a console cable.');
+      : t('No COM ports right now — connect a console cable.');
   });
   const credSel = dr.querySelector('[name="credentialId"]');
   const syncOwn = () => dr.querySelector('#own').classList.toggle('hidden', credSel.value !== '');
@@ -468,8 +609,8 @@ function editHost(id, duplicate, group) {
   async function save(connect) {
     const com = protocol === 'Serial';
     const address = (com ? val('comPort') : val('host')).trim();
-    if (!address) { dr.querySelector(com ? '[name="comPort"]' : '[name="host"]').focus(); return toast(com ? t('Enter a serial port') : t('Enter the host address'), 'error'); }
-    if (com && !isComPort(address)) { dr.querySelector('[name="comPort"]').focus(); return toast(t('A serial port is written like COM3'), 'error'); }
+    if (!address) { dr.querySelector(com ? '[name="comPort"]' : '[name="host"]').focus(); return toast(com ? t('Enter a COM port') : t('Enter the host address'), 'error'); }
+    if (com && !isComPort(address)) { dr.querySelector('[name="comPort"]').focus(); return toast(t('A COM port is written like COM3'), 'error'); }
     const r = await request({
       t: 'saveHost', connect,
       host: {
@@ -477,6 +618,7 @@ function editHost(id, duplicate, group) {
         sshPort: +val('sshPort') || 22, winboxPort: +val('winboxPort') || 8291, rdpPort: +val('rdpPort') || 3389, vncPort: +val('vncPort') || 5900,
         telnetPort: +val('telnetPort') || 23, webPort: +val('webPort') || 443, baudRate: +val('baudRate') || 9600, serialFormat: val('serialFormat'), flowControl: val('flowControl'),
         user: val('user').trim(), credentialId: credSel.value || null, keyFile: val('keyFile').trim(), notes: val('notes'),
+        jumpHostId: val('jumpHostId') || null,
       },
       password: val('password') || null, clearPassword: !!state.clear_password,
     });
@@ -557,7 +699,10 @@ function hostMenu(d, x, y) {
 }
 
 function folderMenu(folder, x, y) {
-  menu(x, y, folderMenuItems(folder, [{ text: t('New host in group…'), icon: 'plus', run: () => editHost(null, false, folder) }]));
+  menu(x, y, folderMenuItems(folder, {
+    extra: [{ text: t('New host in group…'), icon: 'plus', run: () => editHost(null, false, folder) }],
+    hasHosts: folderHasHosts(S.devices, folder),
+  }));
 }
 
 // ── actions ──
@@ -571,64 +716,84 @@ function saveSetting(input) {
   const key = input.dataset.set;
   if (key === 'hello') { post({ t: 'vault', action: input.checked ? 'helloOn' : 'helloOff' }); return; }
   if (key === 'isDefault' || key === 'snippetRun') return; // parts of the credential and snippet editors
-  const value = input.type === 'checkbox' ? input.checked : input.type === 'number' || key === 'autoLockMinutes' ? +input.value : input.value;
+  if (key === 'language') input.blur(); // the page redraws only without focus inside: then it offers the restart
+  const value = input.type === 'checkbox' ? input.checked
+    : input.type === 'number' || input.type === 'range' || key === 'autoLockMinutes' ? +input.value : input.value;
   if (input.closest('#hl-section')) updateHighlightPreview();
+  if (input.closest('#bg-section')) updateBackgroundPreview();
   // One timer per setting, so a quick toggle does not cancel a text edit that is still waiting.
   clearTimeout(settingsTimers[key]);
   settingsTimers[key] = setTimeout(() => post({ t: 'saveSettings', key, value }), input.type === 'checkbox' || input.tagName === 'SELECT' ? 0 : 500);
 }
 
 document.addEventListener('click', e => {
-  const target = e.target;
-  const vaultAction = target.closest('[data-vault]');
+  const el = e.target;
+  const vaultAction = el.closest('[data-vault]');
   if (vaultAction) { post({ t: 'vault', action: vaultAction.dataset.vault }); return; }
-  const imp = target.closest('[data-import]');
+  const imp = el.closest('[data-import]');
   if (imp) { post({ t: 'import', what: imp.dataset.import }); return; }
-  if (target.closest('#scrim')) { closeDrawer(); return; }
-  const crumb = target.closest('[data-path]');
+  if (el.closest('#scrim')) { closeDrawer(); return; }
+  const crumb = el.closest('[data-path]');
   if (crumb) { ui.folder = crumb.dataset.path; renderHosts(); return; }
-  const folder = target.closest('[data-folder]');
+  const folder = el.closest('[data-folder]');
   if (folder) { ui.folder = folder.dataset.folder; ui.query = ''; $('#q').value = ''; renderHosts(); $('.page:not(.hidden)').scrollTop = 0; return; }
-  const q = target.closest('[data-quick]');
+  const q = el.closest('[data-quick]');
   if (q) { quickConnect(q.dataset.quick); return; }
-  const known = target.closest('[data-known]');
+  const known = el.closest('[data-known]');
   if (known) { post({ t: 'deleteKnownHost', key: known.dataset.known }); return; }
-  const view = target.closest('[data-view]');
+  const view = el.closest('[data-view]');
   if (view) { ui.view = view.dataset.view; try { localStorage.setItem('view', ui.view); } catch { } renderHosts(); return; }
-  const empty = target.closest('[data-empty]');
+  const empty = el.closest('[data-empty]');
   if (empty) { if (empty.dataset.empty === 'new') editHost(null); else importMenu(empty); return; }
-  if (target.closest('#new-host')) { editHost(null); return; }
-  if (target.closest('#new-cred') || target.closest('[data-act="new-cred"]')) { editCred(null); return; }
-  if (target.closest('#new-snippet') || target.closest('[data-act="new-snippet"]')) { editSnippet(null); return; }
-  const snipEl = target.closest('[data-snippet]');
+  if (el.closest('#new-host')) { editHost(null); return; }
+  if (el.closest('#new-folder')) { newFolder(ui.query ? '' : ui.folder); return; }
+  if (el.closest('#new-cred') || el.closest('[data-act="new-cred"]')) { editCred(null); return; }
+  if (el.closest('#new-snippet') || el.closest('[data-act="new-snippet"]')) { editSnippet(null); return; }
+  const snipEl = el.closest('[data-snippet]');
   if (snipEl) { editSnippet(snipEl.dataset.snippet); return; }
-  if (target.closest('#import-btn')) { importMenu(target.closest('#import-btn')); return; }
-  if (target.closest('[data-act="browse-winbox"]')) { request({ t: 'browseWinBox' }).then(r => { if (r.ok && r.value) post({ t: 'saveSettings', key: 'winboxPath', value: r.value }); }); return; }
-  if (target.closest('[data-act="hl-reset"]')) {
+  if (el.closest('#import-btn')) { importMenu(el.closest('#import-btn')); return; }
+  if (el.closest('[data-act="browse-winbox"]')) { request({ t: 'browseWinBox' }).then(r => { if (r.ok && r.value) post({ t: 'saveSettings', key: 'winboxPath', value: r.value }); }); return; }
+  if (el.closest('[data-act="pick-bg"]')) {
+    document.activeElement?.blur(); // lets the next state re-render the whole settings page
+    request({ t: 'pickBackground' }).then(r => { if (!r.ok && r.error) toast(r.error, 'error'); });
+    return;
+  }
+  if (el.closest('[data-act="clear-bg"]')) {
+    document.activeElement?.blur();
+    post({ t: 'saveSettings', key: 'backgroundClear', value: true });
+    return;
+  }
+  if (el.closest('[data-act="hl-reset"]')) {
     document.activeElement?.blur(); // lets the next state re-render the whole settings page
     post({ t: 'saveSettings', key: 'highlightReset', value: true });
     return;
   }
-  if (target.closest('[data-act="update-check"]')) { post({ t: 'cmd', c: 'updateCheck' }); return; }
-  if (target.closest('[data-act="update-install"]')) { post({ t: 'cmd', c: 'updateInstall' }); return; }
-  if (target.closest('[data-act="open-project"]')) { post({ t: 'openUrl', url: S.projectUrl }); return; }
-  if (target.closest('[data-act="open-releases"]')) { e.preventDefault(); post({ t: 'openUrl', url: (S.update || {}).page }); return; }
-  if (target.closest('[data-act="browse-logs"]')) { request({ t: 'browseLogFolder' }).then(r => { if (r.ok && r.value) post({ t: 'saveSettings', key: 'logFolder', value: r.value }); }); return; }
-  if (target.closest('[data-act="open-logs"]')) { post({ t: 'openLogFolder' }); return; }
-  if (target.closest('[data-act="browse-moba"]')) { request({ t: 'browseMoba' }).then(r => { if (r.ok && r.value) post({ t: 'saveSettings', key: 'mobaPath', value: r.value }); }); return; }
-  if (target.closest('[data-act="find-winbox"]')) { request({ t: 'findWinBox' }).then(r => r.ok ? post({ t: 'saveSettings', key: 'winboxPath', value: r.value }) : toast(t('WinBox not found'), 'error')); return; }
+  if (el.closest('[data-act="update-check"]')) { post({ t: 'cmd', c: 'updateCheck' }); return; }
+  if (el.closest('[data-act="update-install"]')) { post({ t: 'cmd', c: 'updateInstall' }); return; }
+  if (el.closest('[data-act="restart"]')) { e.preventDefault(); post({ t: 'cmd', c: 'restart' }); return; }
+  if (el.closest('[data-act="open-project"]')) { post({ t: 'openUrl', url: S.projectUrl }); return; }
+  if (el.closest('[data-act="open-releases"]')) { e.preventDefault(); post({ t: 'openUrl', url: (S.update || {}).page }); return; }
+  if (el.closest('[data-act="report-problem"]')) { post({ t: 'cmd', c: 'report' }); return; }
+  if (el.closest('[data-act="open-error-log"]')) { post({ t: 'cmd', c: 'errorLog' }); return; }
+  if (el.closest('[data-act="browse-logs"]')) { request({ t: 'browseLogFolder' }).then(r => { if (r.ok && r.value) post({ t: 'saveSettings', key: 'logFolder', value: r.value }); }); return; }
+  if (el.closest('[data-act="open-logs"]')) { post({ t: 'openLogFolder' }); return; }
+  if (el.closest('[data-act="browse-sync"]')) { request({ t: 'browseSync' }).then(r => { if (r.ok && r.value) post({ t: 'saveSettings', key: 'syncFolder', value: r.value }); }); return; }
+  if (el.closest('[data-act="sync-now"]')) { post({ t: 'syncNow' }); return; }
+  if (el.closest('[data-act="sync-join"]')) { post({ t: 'syncJoinVault' }); return; }
+  if (el.closest('[data-act="browse-moba"]')) { request({ t: 'browseMoba' }).then(r => { if (r.ok && r.value) post({ t: 'saveSettings', key: 'mobaPath', value: r.value }); }); return; }
+  if (el.closest('[data-act="find-winbox"]')) { request({ t: 'findWinBox' }).then(r => r.ok ? post({ t: 'saveSettings', key: 'winboxPath', value: r.value }) : toast(t('WinBox not found'), 'error')); return; }
 
-  const hostEl = target.closest('[data-host]');
+  const hostEl = el.closest('[data-host]');
   if (hostEl) {
-    const act = target.closest('[data-act]')?.dataset.act;
+    const act = el.closest('[data-act]')?.dataset.act;
     if (act === 'connect') connect(hostEl.dataset.host);
     else if (act === 'edit') editHost(hostEl.dataset.host);
     else { ui.sel = hostEl.dataset.host; markSelection(); }
     return;
   }
-  const credEl = target.closest('[data-cred]');
+  const credEl = el.closest('[data-cred]');
   if (credEl) {
-    const act = target.closest('[data-act]')?.dataset.act;
+    const act = el.closest('[data-act]')?.dataset.act;
     if (act === 'copy') post({ t: 'copySecret', id: credEl.dataset.cred });
     else editCred(credEl.dataset.cred);
   }
@@ -639,8 +804,12 @@ function importMenu(anchor) {
   menu(r.left, r.bottom + 6, [
     { text: t('WinBox address book'), icon: 'download', run: () => post({ t: 'import', what: 'winbox' }) },
     { text: t('MobaXterm sessions'), icon: 'download', run: () => post({ t: 'import', what: 'moba' }) },
+    { text: t('PuTTY sessions'), icon: 'download', run: () => post({ t: 'import', what: 'putty' }) },
+    { text: 'Remote Desktop Manager', icon: 'download', run: () => post({ t: 'import', what: 'rdm' }) },
+    { text: t('CSV table'), icon: 'download', run: () => post({ t: 'import', what: 'csv' }) },
     '-',
     { text: t('Capture open WinBox windows'), icon: 'window', run: () => post({ t: 'import', what: 'capture' }) },
+    { text: t('Address matches…'), icon: 'copy', run: () => post({ t: 'import', what: 'duplicates' }) },
   ]);
 }
 
@@ -648,6 +817,59 @@ document.addEventListener('dblclick', e => {
   const hostEl = e.target.closest('[data-host]');
   if (hostEl && !e.target.closest('[data-act]')) connect(hostEl.dataset.host);
 });
+
+// ── drag & drop: host and folder cards onto a folder card, or onto the path above to move them up ──
+let dragged = null, dropEl = null, openTimer = 0;
+
+/** The folder card or path link under the pointer and the folder it stands for. */
+function dropTarget(target) {
+  const card = target.closest('[data-folder]');
+  if (card) return { el: card, folder: card.dataset.folder };
+  const crumb = target.closest('#crumbs a[data-path]');
+  return crumb ? { el: crumb, folder: crumb.dataset.path } : null;
+}
+
+function clearDrop() {
+  clearTimeout(openTimer);
+  dropEl?.classList.remove('drop');
+  dropEl = null;
+}
+
+document.addEventListener('dragstart', e => {
+  const hostEl = e.target.closest?.('[data-host]'), folderEl = e.target.closest?.('[data-folder]');
+  const d = hostEl && S.devices.find(x => x.id === hostEl.dataset.host);
+  dragged = d ? { host: d.id, group: d.group || '' } : folderEl ? { path: folderEl.dataset.folder } : null;
+  if (!dragged) return;
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('text/plain', d ? d.title : dragged.path);
+  (hostEl || folderEl).classList.add('dragging');
+});
+document.addEventListener('dragover', e => {
+  if (!dragged) return;
+  const t = dropTarget(e.target);
+  if (!t || moveTarget(dragged, t.folder) == null) { clearDrop(); return; }
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'move';
+  if (t.el === dropEl) return;
+  clearDrop();
+  dropEl = t.el;
+  dropEl.classList.add('drop');
+  // Holding over a folder card opens it, so the item can go deeper.
+  if (t.el.dataset.folder != null) openTimer = setTimeout(() => { ui.folder = t.folder; dropEl = null; renderHosts(); }, 800);
+});
+document.addEventListener('drop', e => {
+  if (!dragged) return;
+  e.preventDefault();
+  const item = dragged, t = dropTarget(e.target);
+  dragged = null;
+  clearDrop();
+  if (t && moveInto(item, t.folder) && item.host) ui.sel = item.host;
+});
+document.addEventListener('dragend', () => {
+  dragged = null;
+  clearDrop();
+  document.querySelectorAll('.dragging').forEach(x => x.classList.remove('dragging'));
+}, true);
 
 document.addEventListener('contextmenu', e => {
   if (e.target.closest('input, textarea')) return;

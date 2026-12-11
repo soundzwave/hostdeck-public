@@ -1,0 +1,5 @@
+# Certificates that sign Hostdeck releases: SHA-256 of each certificate, one per line ("AB:CD…" and spaces are fine).
+# With a certificate listed, Hostdeck installs an update only when its MSI is signed by one of them, and
+# installer\build.ps1 signs the build with it; keep the current certificate here and add its successor one release
+# before switching to it.
+# Empty: updates are checked by SHA-256 alone.

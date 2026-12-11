@@ -127,6 +127,7 @@ sealed class HomeView : UserControl, ITabContent
                 sshPort = d.SshPort, winboxPort = d.WinBoxPort, rdpPort = d.RdpPort, vncPort = d.VncPort, telnetPort = d.TelnetPort, webPort = d.WebPort,
                 baudRate = d.BaudRate, serialFormat = d.SerialFormat, flowControl = d.FlowControl.ToString(),
                 user = d.User, credentialId = d.CredentialId, hasPassword = hasOwn, keyFile = d.KeyFile, notes = d.Notes, effectiveUser,
+                jumpHostId = d.JumpHostId, jumpHost = Jump.Of(d, data)?.Title,
             };
         });
     }
@@ -152,8 +153,8 @@ sealed class HomeView : UserControl, ITabContent
             version = Version,
             configPath = Store.RoamingDir,
             projectUrl = Updater.ProjectPage,
-            languages = Lang.Available.Select(l => new { code = l.Code, name = l.Name }),
             devices = DeviceDtos(data),
+            folders = data.Folders,
             credentials = data.Credentials.Select(c => new
             {
                 id = c.Id, name = c.Name, user = c.User, hasPassword = c.HasPassword, keyType = c.KeyType,
@@ -166,17 +167,26 @@ sealed class HomeView : UserControl, ITabContent
             {
                 winboxPath = s.WinBoxPath, winboxFound = WinBoxWindows.FindExecutable(s.WinBoxPath),
                 fontFamily = s.FontFamily, fontSize = s.FontSize, scrollback = s.Scrollback, copyOnSelect = s.CopyOnSelect,
-                hostMonitor = s.HostMonitor, language = s.Language,
+                background = new
+                {
+                    url = Backgrounds.Url(s.BackgroundImage), name = s.BackgroundName, opacity = s.BackgroundOpacity,
+                    blur = s.BackgroundBlur, fit = s.BackgroundFit, maxMb = Backgrounds.MaxMegabytes,
+                },
+                hostMonitor = s.HostMonitor, animations = s.Animations,
+                language = s.Language, languageRunning = Lang.Code,
+                languages = Lang.Available.Select(l => new { code = l.Code, name = l.Name }),
                 doubleClick = s.DoubleClick.ToString(), autoLockMinutes = s.AutoLockMinutes, lockWithWindows = s.LockWithWindows,
                 highlight = s.HighlightConfig(),
                 startupTab = s.StartupTab, restoreTabs = s.RestoreTabs,
                 logSessions = s.LogSessions, logFolder = s.LogFolder, logFolderDefault = TerminalView.DefaultLogFolder, logTimestamps = s.LogTimestamps,
                 mobaAutoImport = s.MobaAutoImport, mobaPath = s.MobaPath,
                 mobaFound = s.MobaPath.Length > 0 ? (File.Exists(s.MobaPath) ? s.MobaPath : null) : Import.MobaXterm.DefaultFile(),
+                sync = Sync.SyncService.Dto(),
             },
             vault = VaultDto(),
             shells = ShellDtos(),
             update = UpdateDto(data),
+            report = ProblemReport.Dto(),
         };
     }
 
@@ -188,7 +198,7 @@ sealed class HomeView : UserControl, ITabContent
         {
             current = Version, enabled = data.Settings.CheckUpdates, available = Updater.Available,
             latest = latest?.Version, notes = latest?.Notes, date = latest?.Date?.ToString("yyyy-MM-dd"), page = latest?.PageUrl ?? Updater.ReleasesPage,
-            hasMsi = latest?.MsiUrl != null, error = Updater.Error, checking = Updater.Checking,
+            hasMsi = latest?.MsiUrl != null, error = Updater.Error, checking = Updater.Checking, signed = Signature.Signers.Count > 0,
             checkedAt = Updater.Checked?.ToString("HH:mm"), progress = Updater.Progress,
         };
     }
@@ -250,6 +260,15 @@ sealed class HomeView : UserControl, ITabContent
                 case "renameGroup":
                     RenameGroup(Str(m, "from") ?? "", Str(m, "to") ?? "");
                     break;
+                case "newFolder":
+                    NewFolder(Str(m, "path") ?? "");
+                    break;
+                case "deleteFolder":
+                    DeleteFolder(Str(m, "path") ?? "");
+                    break;
+                case "moveHosts":
+                    MoveHosts(m!["ids"]?.AsArray().Select(x => x?.GetValue<string>()).OfType<string>() ?? [], Str(m, "group") ?? "");
+                    break;
                 case "saveCredential":
                     await SaveCredentialAsync(m!, req);
                     break;
@@ -279,6 +298,20 @@ sealed class HomeView : UserControl, ITabContent
                 case "browseMoba":
                     using (var ofd = new OpenFileDialog { Title = Lang.T("MobaXterm sessions"), Filter = "MobaXterm (MobaXterm.ini, *.mxtsessions)|*.ini;*.mxtsessions|" + Lang.T("All files") + "|*.*" })
                         Reply(req, ofd.ShowDialog(FindForm()) == DialogResult.OK, value: ofd.FileName);
+                    break;
+                case "browseSync":
+                    using (var fbd = new FolderBrowserDialog { Description = Lang.T("Sync folder"), UseDescriptionForTitle = true,
+                               SelectedPath = Sync.SyncService.Folder })
+                        Reply(req, fbd.ShowDialog(FindForm()) == DialogResult.OK, value: fbd.SelectedPath);
+                    break;
+                case "syncNow":
+                    Sync.SyncService.Run();
+                    break;
+                case "syncJoinVault":
+                    await Sync.SyncService.JoinVaultAsync(FindForm());
+                    break;
+                case "pickBackground":
+                    PickBackground(req);
                     break;
                 case "browseLogFolder":
                     using (var fbd = new FolderBrowserDialog { Description = Lang.T("Folder for session logs"), UseDescriptionForTitle = true,
@@ -374,6 +407,7 @@ sealed class HomeView : UserControl, ITabContent
         if (port is int p) d.SetPort(d.PreferredProtocol(DoubleClickAction.Auto), p);
         d.KeyFile = Str(h, "keyFile") ?? "";
         d.Notes = Str(h, "notes") ?? "";
+        d.JumpHostId = Str(h, "jumpHostId") is { Length: > 0 } jumpId && jumpId != d.Id && data.Devices.Any(x => x.Id == jumpId) ? jumpId : null;
         d.CredentialId = linked ? credentialId : null;
         d.User = linked ? "" : Str(h, "user") ?? "";
 
@@ -417,17 +451,46 @@ sealed class HomeView : UserControl, ITabContent
         // A host deleted here must not come back with the next MobaXterm sync.
         if (d.Origin != null) data.Settings.IgnoredOrigins.Add(d.Origin);
         data.Devices.Remove(d);
+        // Hosts that went through it are reached directly again (rather than through a host that is gone).
+        foreach (var other in data.Devices.Where(x => x.JumpHostId == d.Id)) other.JumpHostId = null;
+        Store.Save();
+        SendState();
+    }
+
+    /// <summary>Hosts dragged onto a folder (the session panel or the hosts tab); "" is the top level.</summary>
+    void MoveHosts(IEnumerable<string> ids, string group)
+    {
+        group = Folders.Normalize(group);
+        var moving = ids.ToHashSet(StringComparer.Ordinal);
+        var moved = 0;
+        foreach (var d in data.Devices.Where(d => moving.Contains(d.Id) && d.Group != group))
+        {
+            d.Group = group;
+            moved++;
+        }
+        if (moved == 0) return;
         Store.Save();
         SendState();
     }
 
     void RenameGroup(string from, string to)
     {
-        to = to.Trim().Trim('/');
-        if (from.Length == 0) return;
-        foreach (var d in data.Devices)
-            if (d.Group == from) d.Group = to;
-            else if (d.Group.StartsWith(from + "/", StringComparison.Ordinal)) d.Group = to + d.Group[from.Length..];
+        if (!Folders.Rename(data, from, to)) return;
+        Store.Save();
+        SendState();
+    }
+
+    /// <summary>"New folder" in the hosts tab or the session panel: a folder that stays while empty.</summary>
+    void NewFolder(string path)
+    {
+        if (!Folders.Add(data, path)) return;
+        Store.Save();
+        SendState();
+    }
+
+    void DeleteFolder(string path)
+    {
+        if (!Folders.Remove(data, path)) return;
         Store.Save();
         SendState();
     }
@@ -495,7 +558,7 @@ sealed class HomeView : UserControl, ITabContent
     {
         using var stream = new MemoryStream(Encoding.UTF8.GetBytes(key));
         using var file = string.IsNullOrEmpty(passphrase) ? new PrivateKeyFile(stream) : new PrivateKeyFile(stream, passphrase);
-        return file.Key.ToString() ?? Lang.T("key");
+        return file.Key.ToString() ?? "key";
     }
 
     async Task<string?> SecretAsync(string? scope, string? id, string? field)
@@ -557,6 +620,40 @@ sealed class HomeView : UserControl, ITabContent
         Reply(req, true, value: new { name = info.Name, content = File.ReadAllText(ofd.FileName) });
     }
 
+    /// <summary>Asks for a picture, stores it and puts it behind every terminal.</summary>
+    void PickBackground(int req)
+    {
+        using var ofd = new OpenFileDialog
+        {
+            Title = Lang.T("Terminal background"),
+            Filter = Lang.T("Pictures") + " (*.jpg, *.png, *.gif, *.webp, *.bmp)|*.jpg;*.jpeg;*.png;*.gif;*.webp;*.bmp|" + Lang.T("All files") + "|*.*",
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+        };
+        if (ofd.ShowDialog(FindForm()) != DialogResult.OK)
+        {
+            Reply(req, false);
+            return;
+        }
+        string stored;
+        try
+        {
+            stored = Backgrounds.Import(ofd.FileName);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            Reply(req, false, ex.Message);
+            return;
+        }
+        var s = data.Settings;
+        s.BackgroundImage = stored;
+        s.BackgroundName = Path.GetFileName(ofd.FileName);
+        Backgrounds.Prune(stored);
+        Store.Save();
+        shell.SettingsChanged();
+        SendState();
+        Reply(req, true);
+    }
+
     void SaveSetting(string key, JsonNode? value)
     {
         var s = data.Settings;
@@ -571,12 +668,16 @@ sealed class HomeView : UserControl, ITabContent
             case "fontSize": s.FontSize = Number(7, 40, s.FontSize); break;
             case "scrollback": s.Scrollback = Number(1000, 200000, s.Scrollback); break;
             case "copyOnSelect": s.CopyOnSelect = Flag(); break;
-            case "hostMonitor": s.HostMonitor = Flag(); break;
-            case "language":
-                if (Text() == s.Language || Lang.Available.All(l => l.Code != Text())) return;
-                s.Language = Text();
-                Toast(Lang.T("Restart Hostdeck to switch the language."), "ok");
+            case "backgroundOpacity": s.BackgroundOpacity = Number(5, 100, s.BackgroundOpacity); break;
+            case "backgroundBlur": s.BackgroundBlur = Number(0, 30, s.BackgroundBlur); break;
+            case "backgroundFit": s.BackgroundFit = Backgrounds.Fits.Contains(Text()) ? Text() : "cover"; break;
+            case "backgroundClear":
+                s.BackgroundImage = s.BackgroundName = "";
+                Backgrounds.Prune("");
                 break;
+            case "hostMonitor": s.HostMonitor = Flag(); break;
+            case "animations": s.Animations = Flag(); break;
+            case "language": s.Language = Lang.Available.Any(l => l.Code == Text()) ? Text() : "en"; break;
             case "autoLockMinutes": s.AutoLockMinutes = Number(0, 1440, s.AutoLockMinutes); break;
             case "lockWithWindows": s.LockWithWindows = Flag(); break;
             case "startupTab": s.StartupTab = Text() is { Length: > 0 } tab ? tab : "auto"; break;
@@ -600,6 +701,16 @@ sealed class HomeView : UserControl, ITabContent
                 break;
             case "mobaAutoImport": s.MobaAutoImport = Flag(); break;
             case "mobaPath": s.MobaPath = Text().Trim(); break;
+            case "syncEnabled" or "syncFolder":
+                if (key == "syncEnabled") s.SyncEnabled = Flag();
+                else if (Text().Trim() == s.SyncFolder) return;
+                else s.SyncFolder = Text().Trim();
+                Store.Save();
+                // Joining renames hosts the way the other computers call them, their passwords too: open the vault first.
+                if (s.SyncEnabled && Vault.Exists && !Vault.IsUnlocked) _ = VaultUi.EnsureUnlockedAsync(FindForm());
+                Sync.SyncService.Configure();
+                SendState();
+                return;
             case "checkUpdates": s.CheckUpdates = Flag(); break;
             default: return;
         }

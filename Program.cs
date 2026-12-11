@@ -25,9 +25,11 @@ static class Program
         try
         {
             Directory.CreateDirectory(Store.LocalDir);
-            File.AppendAllText(Path.Combine(Store.LocalDir, "error.log"), $"{DateTime.Now:u} {ex}\r\n\r\n");
+            File.AppendAllText(Update.ProblemReport.ErrorLog, $"{DateTime.Now:u} {ex}\r\n\r\n");
         }
         catch { }
-        MessageBox.Show(ex.Message, Lang.T("Hostdeck — error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+        var answer = MessageBox.Show(ex.Message + "\n\n" + Lang.T("Report the problem? A GitHub issue opens with this error and the Hostdeck version. Issues are public: remove addresses and names before submitting."),
+            Lang.T("Hostdeck — error"), MessageBoxButtons.YesNo, MessageBoxIcon.Error, MessageBoxDefaultButton.Button2);
+        if (answer == DialogResult.Yes) Update.ProblemReport.Open(ex);
     }
 }

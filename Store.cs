@@ -10,8 +10,9 @@ enum DeviceKind { MikroTik, Cisco, Aruba, Windows, Linux, Other }
 /// <summary>
 /// How to connect; Auto picks by device kind (see Device.PreferredProtocol). Serial: Host is a COM port.
 /// Sftp is the file tab over the SSH login; it is never a host's default. Web is the device's web interface.
+/// Diag is ping, traceroute and the port check (UI/DiagView), never a host's default either.
 /// </summary>
-enum Protocol { Auto, Ssh, WinBox, Rdp, Vnc, Telnet, Serial, Sftp, Web }
+enum Protocol { Auto, Ssh, WinBox, Rdp, Vnc, Telnet, Serial, Sftp, Web, Diag }
 
 enum DoubleClickAction { Auto, Ssh, WinBox }
 
@@ -44,6 +45,8 @@ sealed class Device
     /// <summary>An own password is stored in the vault under <see cref="Vault.DeviceKey"/>.</summary>
     public bool HasPassword { get; set; }
     public string KeyFile { get; set; } = "";
+    /// <summary>Another host to reach this one through (ssh -J / -L); null — directly. See UI/Jump.cs.</summary>
+    public string? JumpHostId { get; set; }
     public string Notes { get; set; } = "";
     /// <summary>Where the host came from for automatic sync, e.g. "moba:Folder/Session name"; null — added by hand.</summary>
     public string? Origin { get; set; }
@@ -63,7 +66,7 @@ sealed class Device
 
     /// <summary>What a double click opens: the device's own choice, then the user's preference, then by kind.</summary>
     public Protocol PreferredProtocol(DoubleClickAction preference) =>
-        Protocol is not (Protocol.Auto or Protocol.Sftp)
+        Protocol is not (Protocol.Auto or Protocol.Sftp or Protocol.Diag)
             ? Protocol
             : IsSerialPortName(Host)
                 ? Protocol.Serial
@@ -169,19 +172,33 @@ sealed class HighlightRule
                                          "reachable, accepted, permit, forwarding, authorized" },
         new() { Color = "yellow", Words = "warning, warn, notice, disabled, inactive, standby, blocking, learning, pending, retry, " +
                                           "flapping, unknown, shutdown, administratively" },
+        new() { Color = "violet", Words = "trunk, access, interface, switchport, tagged, untagged, native, hybrid, pvid" },
     ];
 }
 
 sealed class AppSettings
 {
-    /// <summary>UI language: "en" or "ru" (<see cref="Lang.Available"/>); applied at start.</summary>
-    public string Language { get; set; } = "en";
     public string WinBoxPath { get; set; } = "";
     public string? DefaultCredentialId { get; set; }
     public string FontFamily { get; set; } = "Cascadia Mono, Consolas, monospace";
     public int FontSize { get; set; } = 14;
     public int Scrollback { get; set; } = 10000;
     public bool CopyOnSelect { get; set; } = true;
+    /// <summary>Picture behind the terminal text: a stored name in <see cref="UI.Backgrounds.Dir"/>; empty — none. Not synced.</summary>
+    public string BackgroundImage { get; set; } = "";
+    /// <summary>The picked file's own name, shown in the settings.</summary>
+    public string BackgroundName { get; set; } = "";
+    /// <summary>How much of the picture shows through the terminal's colour, 5–100 %.</summary>
+    public int BackgroundOpacity { get; set; } = 30;
+    /// <summary>Blur of the picture in pixels, 0–30.</summary>
+    public int BackgroundBlur { get; set; }
+    /// <summary>One of <see cref="UI.Backgrounds.Fits"/>.</summary>
+    public string BackgroundFit { get; set; } = "cover";
+
+    /// <summary>The background as web/terminal.js expects it; null — none.</summary>
+    public object? BackgroundConfig() => UI.Backgrounds.Url(BackgroundImage) is { } url
+        ? new { url, opacity = BackgroundOpacity, blur = BackgroundBlur, fit = BackgroundFit }
+        : null;
     /// <summary>CPU, memory, disk and uptime of MikroTik and Linux hosts at the bottom of SSH tabs.</summary>
     public bool HostMonitor { get; set; } = true;
     /// <summary>Colour keywords, IP/MAC addresses and interface names in terminal output.</summary>
@@ -226,7 +243,25 @@ sealed class AppSettings
     public bool CheckUpdates { get; set; } = true;
     /// <summary>Last local folder used for SFTP uploads and downloads; empty — Downloads.</summary>
     public string SftpLocalFolder { get; set; } = "";
+    /// <summary>Folder the TFTP and HTTP servers serve (UI/ServersView); empty — Documents\Hostdeck\Server.</summary>
+    public string ServerFolder { get; set; } = "";
+    public int TftpPort { get; set; } = Servers.TftpServer.DefaultPort;
+    public int HttpPort { get; set; } = Servers.HttpFileServer.DefaultPort;
+    /// <summary>Devices may put files into the server folder (TFTP write, HTTP PUT/POST), e.g. config backups.</summary>
+    public bool ServerUploads { get; set; } = true;
+    /// <summary>Only in config.json: the one IPv4 address the servers listen on ("127.0.0.1" for tests); empty — all of them.</summary>
+    public string ServerAddress { get; set; } = "";
     public bool SidebarVisible { get; set; } = true;
+    /// <summary>Keep hosts, accounts, snippets, known hosts, personal settings and secrets in step with other computers.</summary>
+    public bool SyncEnabled { get; set; }
+    /// <summary>Folder shared by the computers (OneDrive); empty — <see cref="Sync.SyncService.DefaultFolder"/>.</summary>
+    public string SyncFolder { get; set; } = "";
+    /// <summary>This computer's id in the sync folder (devices/&lt;id&gt;.json), made once.</summary>
+    public string SyncDeviceId { get; set; } = "";
+    /// <summary>UI language: "en" or "ru" (<see cref="Lang.Available"/>); applied at start.</summary>
+    public string Language { get; set; } = "en";
+    /// <summary>Motion in the interface: tabs gliding, cards appearing, menus and dialogs fading in.</summary>
+    public bool Animations { get; set; } = true;
     /// <summary>Session panel width in 96-DPI pixels.</summary>
     public int SidebarWidth { get; set; } = 280;
 
@@ -244,9 +279,77 @@ sealed class AppData
     public List<Snippet> Snippets { get; set; } = new();
     /// <summary>"[host]:port" → "key-type SHA256-fingerprint", trust-on-first-use.</summary>
     public Dictionary<string, string> KnownHosts { get; set; } = new();
+    /// <summary>
+    /// Folders made with "New folder" ("a/b"): they stay while no host is in them. Every other folder exists only
+    /// through the hosts' groups and goes away with its last host.
+    /// </summary>
+    public HashSet<string> Folders { get; set; } = new(StringComparer.Ordinal);
 
     public Credential? FindCredential(string? id) => id == null ? null : Credentials.Find(c => c.Id == id);
     public Credential? DefaultCredential => FindCredential(Settings.DefaultCredentialId);
+}
+
+/// <summary>Host folders: a host's Group is its folder path ("a/b"); empty folders live in <see cref="AppData.Folders"/>.</summary>
+static class Folders
+{
+    /// <summary>"a\ b /c/" → "a/b/c"; "" is the top level.</summary>
+    public static string Normalize(string? path) =>
+        string.Join('/', (path ?? "").Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+
+    /// <summary>The folder itself or anything under it.</summary>
+    public static bool IsInside(string path, string folder) =>
+        path == folder || path.StartsWith(folder + "/", StringComparison.Ordinal);
+
+    public static string Parent(string path) => path.LastIndexOf('/') is var i and >= 0 ? path[..i] : "";
+
+    /// <summary>Hosts in the folder or in its subfolders.</summary>
+    public static bool HasHosts(AppData data, string folder) => data.Devices.Exists(d => IsInside(d.Group, folder));
+
+    /// <summary>Makes a folder that stays while empty; false for the top level or one already made.</summary>
+    public static bool Add(AppData data, string path)
+    {
+        path = Normalize(path);
+        return path.Length > 0 && data.Folders.Add(path);
+    }
+
+    /// <summary>
+    /// Renames or moves a folder with everything in it: its hosts, its subfolders and the empty ones among them.
+    /// Onto an existing folder it merges. False when nothing changed.
+    /// </summary>
+    public static bool Rename(AppData data, string from, string to)
+    {
+        // <from> is taken as the pages show it: imported groups may be written "a / b".
+        to = Normalize(to);
+        if (from.Length == 0 || to.Length == 0 || from == to || IsInside(to, from)) return false;
+        string Moved(string path) => to + path[from.Length..];
+        var changed = false;
+        foreach (var d in data.Devices.Where(d => IsInside(d.Group, from)))
+        {
+            d.Group = Moved(d.Group);
+            changed = true;
+        }
+        foreach (var f in data.Folders.Where(f => IsInside(f, from)).ToList())
+        {
+            data.Folders.Remove(f);
+            data.Folders.Add(Moved(f));
+            changed = true;
+        }
+        return changed;
+    }
+
+    /// <summary>
+    /// Deletes a folder that has no hosts (its empty subfolders go with it); the folder it was in stays.
+    /// False when it has hosts or was not there.
+    /// </summary>
+    public static bool Remove(AppData data, string path)
+    {
+        if (path.Length == 0 || HasHosts(data, path)) return false;
+        if (data.Folders.RemoveWhere(f => IsInside(f, path)) == 0) return false;
+        // The parent was on screen around it; it should not vanish because its only subfolder did.
+        if (Parent(path) is { Length: > 0 } parent && !HasHosts(data, parent) && !data.Folders.Any(f => IsInside(f, parent)))
+            data.Folders.Add(parent);
+        return true;
+    }
 }
 
 static class Store
@@ -271,6 +374,9 @@ static class Store
         {
             if (File.Exists(FilePath))
                 Data = JsonSerializer.Deserialize<AppData>(File.ReadAllText(FilePath), Json) ?? new();
+            // A word group added in a later version comes with its default words; a group someone emptied stays empty.
+            foreach (var rule in HighlightRule.Defaults())
+                if (!Data.Settings.HighlightRules.Exists(r => r.Color == rule.Color)) Data.Settings.HighlightRules.Add(rule);
         }
         catch (Exception ex)
         {
@@ -283,12 +389,16 @@ static class Store
         }
     }
 
+    /// <summary>After every save (Sync/SyncService publishes the changes).</summary>
+    public static event Action? Saved;
+
     public static void Save()
     {
         Directory.CreateDirectory(RoamingDir);
         var tmp = FilePath + ".tmp";
         File.WriteAllText(tmp, JsonSerializer.Serialize(Data, Json));
         File.Move(tmp, FilePath, overwrite: true);
+        Saved?.Invoke();
     }
 }
 

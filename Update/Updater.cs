@@ -11,9 +11,10 @@ namespace Hostdeck.Update;
 sealed record Release(string Version, string Notes, DateTime? Date, string? MsiUrl, string? MsiName, string? Sha256, string PageUrl);
 
 /// <summary>
-/// Updates from the GitHub repository's releases (no login needed). The MSI must match the SHA-256 that the
-/// release workflow wrote into the notes (or GitHub's own asset digest); it is installed by msiexec after
-/// Hostdeck exits, and Hostdeck is started again.
+/// Updates from the GitHub repository's releases (no login needed). The MSI must match the SHA-256 that the release
+/// workflow wrote into the notes (or GitHub's own asset digest) and, when Update/signers.txt lists certificates, be
+/// signed by one of them (<see cref="Signature"/>); it is installed by msiexec after Hostdeck exits, and Hostdeck is
+/// started again.
 /// </summary>
 static partial class Updater
 {
@@ -96,7 +97,7 @@ static partial class Updater
                 Str(json, "tag_name").TrimStart('v'),
                 HashPattern().Replace(body, "").Trim(),
                 DateTime.TryParse(Str(json, "published_at"), out var date) ? date : null,
-                msi == null ? null : Str(msi, "browser_download_url"),
+                msi == null ? null : Str(msi, "browser_download_url") is { Length: > 0 } link ? link : null,
                 msi == null ? null : Str(msi, "name"),
                 hash.Success ? hash.Groups[1].Value.ToLowerInvariant()
                     : digest.StartsWith("sha256:", StringComparison.Ordinal) ? digest[7..].ToLowerInvariant() : null,
@@ -118,7 +119,7 @@ static partial class Updater
     public static async Task<string> DownloadAsync(Release release, Action<int> progress)
     {
         if (release.MsiUrl == null || release.MsiName == null) throw new InvalidOperationException(Lang.T("The release has no MSI."));
-        if (release.Sha256 == null) throw new InvalidOperationException(Lang.T("The release has no SHA256: an unchecked file is not installed."));
+        if (release.Sha256 == null) throw new InvalidOperationException(Lang.T("The release notes have no SHA256 — an unchecked file is not installed."));
         var folder = Path.Combine(Path.GetTempPath(), "Hostdeck", "update");
         Directory.CreateDirectory(folder);
         var path = Path.Combine(folder, Path.GetFileName(release.MsiName));
@@ -147,6 +148,17 @@ static partial class Updater
         {
             File.Delete(path);
             throw new InvalidOperationException(Lang.T("The downloaded file does not match the release (SHA256 {0}… instead of {1}…).", actual[..12], release.Sha256[..12]));
+        }
+        // The hash comes from the same release as the file, so it only proves the download is whole;
+        // the signature proves who built it.
+        try
+        {
+            Signature.Verify(path);
+        }
+        catch
+        {
+            File.Delete(path);
+            throw;
         }
         return path;
     }

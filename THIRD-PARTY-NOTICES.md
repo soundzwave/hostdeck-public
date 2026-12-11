@@ -28,5 +28,6 @@ each under its own license.
 ## Build tools only
 
 - [WiX Toolset](https://wixtoolset.org/) 5 (MS-RL) builds the MSI installer (its standard setup dialogs are part of the MSI).
+- [xUnit.net](https://xunit.net/) (Apache-2.0) and Microsoft.NET.Test.Sdk (MIT) run the tests in tests/; they are not part of the app.
 
 MikroTik, RouterOS and WinBox are trademarks of their owner; Hostdeck is not affiliated with MikroTik.

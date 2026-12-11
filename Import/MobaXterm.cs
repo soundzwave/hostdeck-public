@@ -84,7 +84,7 @@ static class MobaXterm
     }
 
     /// <summary>Credential name → user name from HKCU\Software\Mobatek\MobaXterm\C ("user:encrypted password").</summary>
-    static Dictionary<string, string> CredentialUsers()
+    internal static Dictionary<string, string> CredentialUsers()
     {
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         try
