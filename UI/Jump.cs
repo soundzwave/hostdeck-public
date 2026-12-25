@@ -49,6 +49,9 @@ static class Jump
 {
     const int MaxChain = 5;
 
+    // The full route is the cache key. Pending connections keep the route they started with.
+    sealed record Hop(Device Device, Hop? Via);
+
     sealed class Connection(SshClient client, JumpLease? via)
     {
         public SshClient Client { get; } = client;
@@ -57,7 +60,7 @@ static class Jump
         public int Users;
     }
 
-    static readonly Dictionary<string, Task<Connection>> connections = new();
+    static readonly Dictionary<Hop, Task<Connection>> connections = new();
 
     /// <summary>The host's jump host, or null when it is reached directly (or the jump host was deleted).</summary>
     public static Device? Of(Device device, AppData data) =>
@@ -67,14 +70,26 @@ static class Jump
     /// Opens a local port to <paramref name="target"/>'s <paramref name="port"/> through its jump host, connecting
     /// to the jump host first if no tab uses it yet. <paramref name="info"/> gets progress lines (text, level).
     /// </summary>
-    public static async Task<JumpLease> ForwardAsync(Device target, int port, AppData data, Control ui, Action<string, string> info) =>
-        await ForwardAsync(target, port, data, ui, info, 0);
-
-    static async Task<JumpLease> ForwardAsync(Device target, int port, AppData data, Control ui, Action<string, string> info, int depth)
+    public static async Task<JumpLease> ForwardAsync(Device target, int port, AppData data, Control ui, Action<string, string> info)
     {
-        var jump = Of(target, data) ?? throw new InvalidOperationException("The host has no jump host.");
-        if (depth >= MaxChain) throw new JumpException(Lang.T("The jump host chain is longer than {0} or loops back on itself — check “Connect via”.", MaxChain));
-        var connection = await ConnectAsync(jump, data, ui, info, depth);
+        var chain = new List<Device>();
+        var seen = new HashSet<string>(StringComparer.Ordinal) { target.Id };
+        for (var device = Of(target, data); device != null; device = Of(device, data))
+        {
+            if (chain.Count == MaxChain || !seen.Add(device.Id))
+                throw new JumpException(Lang.T("The jump host chain is longer than {0} or loops back on itself — check “Connect via”.", MaxChain));
+            chain.Add(device);
+        }
+        Hop? route = null;
+        for (var i = chain.Count - 1; i >= 0; i--) route = new Hop(chain[i], route);
+        if (route == null) throw new InvalidOperationException("The host has no jump host.");
+        return await ForwardAsync(target, port, route, data, ui, info);
+    }
+
+    static async Task<JumpLease> ForwardAsync(Device target, int port, Hop route, AppData data, Control ui, Action<string, string> info)
+    {
+        var jump = route.Device;
+        var connection = await ConnectAsync(route, data, ui, info);
         connection.Users++;
         ForwardedPortLocal forward;
         try
@@ -85,7 +100,7 @@ static class Jump
         }
         catch (Exception ex)
         {
-            Release(jump.Id, connection);
+            Release(route, connection);
             throw new JumpException(Lang.T("Could not open a local port for {0}: {1}", target.Title, ex.Message));
         }
         JumpLease? lease = null;
@@ -104,7 +119,7 @@ static class Jump
                 }
                 catch { }
             });
-            Release(jump.Id, connection, stopped);
+            Release(route, connection, stopped);
         });
         return lease;
     }
@@ -115,10 +130,10 @@ static class Jump
             : Lang.T("{0} did not forward the connection to {1}:{2}.", jump.Title, target.Host, port)) + " " +
         Lang.T("If it is a MikroTik, turn forwarding on with /ip ssh set forwarding-enabled=local; the address may also be unreachable from the jump host itself.");
 
-    /// <summary>The shared connection to <paramref name="jump"/>: an open one, one being opened, or a new one.</summary>
-    static async Task<Connection> ConnectAsync(Device jump, AppData data, Control ui, Action<string, string> info, int depth)
+    /// <summary>The shared connection for this route: an open one, one being opened, or a new one.</summary>
+    static async Task<Connection> ConnectAsync(Hop route, AppData data, Control ui, Action<string, string> info)
     {
-        if (connections.TryGetValue(jump.Id, out var existing))
+        if (connections.TryGetValue(route, out var existing))
         {
             try
             {
@@ -127,28 +142,29 @@ static class Jump
             }
             catch { }
             // Failed or dropped: forget it; tabs still holding a dead one release it on their own.
-            if (connections.TryGetValue(jump.Id, out var current) && current == existing) connections.Remove(jump.Id);
-            if (connections.TryGetValue(jump.Id, out var other)) return await other; // another tab started a new one meanwhile
+            if (connections.TryGetValue(route, out var current) && current == existing) connections.Remove(route);
+            if (connections.TryGetValue(route, out var other)) return await other; // another tab started a new one meanwhile
         }
-        var task = OpenAsync(jump, data, ui, info, depth);
-        connections[jump.Id] = task;
+        var task = OpenAsync(route, data, ui, info);
+        connections[route] = task;
         try
         {
             return await task;
         }
         catch
         {
-            if (connections.TryGetValue(jump.Id, out var current) && current == task) connections.Remove(jump.Id);
+            if (connections.TryGetValue(route, out var current) && current == task) connections.Remove(route);
             throw;
         }
     }
 
-    static async Task<Connection> OpenAsync(Device jump, AppData data, Control ui, Action<string, string> info, int depth)
+    static async Task<Connection> OpenAsync(Hop route, AppData data, Control ui, Action<string, string> info)
     {
+        var jump = route.Device;
         info(Lang.T("Connecting to jump host {0}…", jump.Title), "info");
         var login = await Credentials.ResolveAsync(jump, data, ui.FindForm(), ask: false)
                     ?? throw new JumpException(Lang.T("Connection to jump host {0} cancelled.", jump.Title));
-        var via = Of(jump, data) != null ? await ForwardAsync(jump, SshLogin.Port(jump), data, ui, info, depth + 1) : null;
+        var via = route.Via != null ? await ForwardAsync(jump, SshLogin.Port(jump), route.Via, data, ui, info) : null;
         var client = new ChannelWindow.Ssh(SshLogin.ConnectionInfo(jump, login, via)) { KeepAliveInterval = TimeSpan.FromSeconds(30) };
         client.HostKeyReceived += (_, a) => a.CanTrust = ui.Invoke(() => SshLogin.VerifyHostKey(jump, a, data, ui.FindForm(), info));
         try
@@ -167,11 +183,11 @@ static class Jump
     }
 
     /// <summary>One tab less on <paramref name="connection"/>; the last one closes it (after its port stopped).</summary>
-    static void Release(string jumpId, Connection connection, Task? stopped = null)
+    static void Release(Hop route, Connection connection, Task? stopped = null)
     {
         if (--connection.Users > 0) return;
-        if (connections.TryGetValue(jumpId, out var current) && current.IsCompletedSuccessfully && current.Result == connection)
-            connections.Remove(jumpId);
+        if (connections.TryGetValue(route, out var current) && current.IsCompletedSuccessfully && current.Result == connection)
+            connections.Remove(route);
         var via = connection.Via;
         _ = Task.Run(async () =>
         {

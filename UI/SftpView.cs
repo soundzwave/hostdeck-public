@@ -550,12 +550,41 @@ sealed class SftpView : UserControl, ITabContent
         try
         {
             await using var input = new FileStream(local, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, useAsync: true);
-            await c.UploadFileAsync(input, remote, true, t.Current, token);
+            await UploadToFileAsync(c, input, remote, t.Current, token);
             t.Base += input.Length;
         }
         finally
         {
             t.Current = null;
+        }
+    }
+
+    internal static async Task UploadToFileAsync(ISftpClient c, Stream input, string remote,
+        IProgress<UploadFileProgressReport>? progress, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var temporary = Join(ParentOf(remote), $".hostdeck-{Guid.NewGuid():N}.part");
+        try
+        {
+            await c.UploadFileAsync(input, temporary, canOverride: false, progress, token);
+            var replacing = await c.ExistsAsync(remote, token);
+            token.ThrowIfCancellationRequested();
+            if (replacing)
+            {
+                // The extension replaces the old file atomically. Never delete it to make room.
+                await Task.Run(() => c.RenameFile(temporary, remote, isPosix: true), token);
+            }
+            else
+            {
+                // Once sent, wait for the rename result even if cancellation arrives.
+                await c.RenameFileAsync(temporary, remote, CancellationToken.None);
+            }
+        }
+        catch
+        {
+            if (c.IsConnected)
+                try { await c.DeleteFileAsync(temporary, CancellationToken.None); } catch { }
+            throw;
         }
     }
 
