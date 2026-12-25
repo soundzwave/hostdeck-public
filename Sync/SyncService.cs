@@ -17,7 +17,7 @@ namespace Hostdeck.Sync;
 /// the others' files and takes, record by record, the newest version (the last edit wins). A record missing
 /// from another computer's file is not a deletion, so a new computer cannot wipe anything.
 ///
-/// Changes are found by comparing the records with sync-state.json (per computer), not by hooking every edit.
+/// Saves stamp changes by comparing the records with sync-state.json (per computer). Publishing is debounced.
 /// Secrets travel sealed with the vault key; vault-key.json holds that key wrapped by the master password, so
 /// all computers open one vault with one master password (Windows Hello stays per computer).
 /// Window, open tabs, paths and the like are not synced (<see cref="Roaming"/> lists what is).
@@ -134,14 +134,14 @@ static class SyncService
             Run();
         };
         poll.Tick += (_, _) => Run(); // OneDrive does not always raise file events
-        Store.Saved += Schedule;
-        Vault.Changed += Schedule;
         Configure();
     }
 
     /// <summary>Turned on or off, or another folder.</summary>
     public static void Configure()
     {
+        Store.Saved -= LocalChanged;
+        Vault.Changed -= LocalChanged;
         watcher?.Dispose();
         watcher = null;
         poll.Stop();
@@ -161,6 +161,8 @@ static class SyncService
         state = LoadState();
         // Another folder is another set of computers: join it from scratch.
         if (!string.Equals(state.Folder, Folder, StringComparison.OrdinalIgnoreCase)) state = new State { Folder = Folder };
+        Store.Saved += LocalChanged;
+        Vault.Changed += LocalChanged;
         try
         {
             Directory.CreateDirectory(DevicesDir);
@@ -189,6 +191,24 @@ static class SyncService
         Schedule();
     }
 
+    static void LocalChanged()
+    {
+        if (!On || busy) return;
+        if (state.Joined && string.Equals(state.Folder, Folder, StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                // Compare concurrent edits using the time of the save, even when publishing happens later.
+                if (CaptureChanges(LocalRecords(), Secrets is SecretsState.Shared or SecretsState.Locked)) SaveState();
+            }
+            catch (Exception ex)
+            {
+                Error = ex.Message;
+            }
+        }
+        Schedule();
+    }
+
     static void Schedule()
     {
         if (!On || busy || ui == null || ui.IsDisposed) return;
@@ -212,7 +232,9 @@ static class SyncService
     }
 
     /// <summary>One round: the vault share, other computers' changes in, this computer's changes out.</summary>
-    public static void Run()
+    public static void Run() => Run(preferSharedVault: false);
+
+    static void Run(bool preferSharedVault)
     {
         if (!On) return;
         if (busy)
@@ -234,8 +256,14 @@ static class SyncService
                 return;
             }
             if (!state.Joined) Join(others);
+            else CaptureChanges(LocalRecords(), !preferSharedVault && Secrets == SecretsState.Shared);
             change = Merge(others);
-            Capture();
+            var local = LocalRecords();
+            CaptureChanges(local, Secrets == SecretsState.Shared);
+            var now = Now();
+            foreach (var (key, known) in state.Records.ToList())
+                if (known.Deleted && now - known.Modified > TombstoneLife) state.Records.Remove(key);
+            WriteOwn(local);
             SaveState();
             LastSync = DateTime.Now;
             Error = null;
@@ -541,18 +569,19 @@ static class SyncService
     static string Hash(JsonNode? node) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(node?.ToJsonString() ?? "null")))[..32];
 
-    /// <summary>Stamps what changed here since the last round, then writes this computer's file.</summary>
-    static void Capture()
+    /// <summary>Stamps local changes and deletions. Returns true when the sync state needs saving.</summary>
+    static bool CaptureChanges(Dictionary<string, JsonNode?> local, bool captureSecrets)
     {
         var now = Now();
-        var local = LocalRecords();
+        var changed = false;
         foreach (var (key, node) in local)
         {
             var hash = Hash(node);
             if (state.Records.TryGetValue(key, out var known) && !known.Deleted && known.Hash == hash) continue;
             state.Records[key] = new Known { Modified = now, Hash = hash };
+            changed = true;
         }
-        var vault = Secrets == SecretsState.Shared ? Vault.Snapshot() : null;
+        var vault = captureSecrets ? Vault.Snapshot() : null;
         if (vault != null)
             foreach (var (id, secret) in vault)
             {
@@ -560,25 +589,28 @@ static class SyncService
                 var hash = Vault.SecretHash(secret) ?? "";
                 if (state.Records.TryGetValue(key, out var known) && !known.Deleted && known.Hash == hash)
                 {
-                    known.Secret ??= Vault.SealForSync(key, secret);
+                    if (known.Secret == null)
+                    {
+                        known.Secret = Vault.SealForSync(key, secret);
+                        changed = true;
+                    }
                     continue;
                 }
                 state.Records[key] = new Known { Modified = now, Hash = hash, Secret = Vault.SealForSync(key, secret) };
+                changed = true;
             }
         foreach (var (key, known) in state.Records.ToList())
         {
-            if (known.Deleted)
-            {
-                if (now - known.Modified > TombstoneLife) state.Records.Remove(key);
-                continue;
-            }
+            if (known.Deleted) continue;
             // While the vault is locked its secrets are unknown, not deleted.
             var gone = key.StartsWith(SecretPrefix, StringComparison.Ordinal)
                 ? vault != null && !vault.ContainsKey(key[SecretPrefix.Length..])
                 : !local.ContainsKey(key);
-            if (gone) state.Records[key] = new Known { Modified = now, Deleted = true };
+            if (!gone) continue;
+            state.Records[key] = new Known { Modified = now, Deleted = true };
+            changed = true;
         }
-        WriteOwn(local);
+        return changed;
     }
 
     static void WriteOwn(Dictionary<string, JsonNode?> local)
@@ -672,7 +704,7 @@ static class SyncService
         foreach (var key in state.Records.Keys.Where(k => k.StartsWith(SecretPrefix, StringComparison.Ordinal)).ToList())
             state.Records.Remove(key);
         SaveState();
-        Run();
+        Run(preferSharedVault: true);
     }
 
     // ── files of this computer ──

@@ -594,20 +594,40 @@ sealed class SftpView : UserControl, ITabContent
         t.Current = new Counter();
         try
         {
-            await using (var output = new FileStream(local, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16, useAsync: true))
-            {
-                await c.DownloadFileAsync(remote, output, t.Current, token);
-                t.Base += output.Length;
-            }
-        }
-        catch
-        {
-            try { File.Delete(local); } catch { } // no half-written files left behind
-            throw;
+            t.Base += await DownloadToFileAsync(local,
+                (output, ct) => c.DownloadFileAsync(remote, output, t.Current, ct), token);
         }
         finally
         {
             t.Current = null;
+        }
+    }
+
+    internal static async Task<long> DownloadToFileAsync(string local, Func<Stream, CancellationToken, Task> download,
+        CancellationToken token)
+    {
+        var target = Path.GetFullPath(local);
+        var temporary = Path.Combine(Path.GetDirectoryName(target)!, $".hostdeck-{Guid.NewGuid():N}.part");
+        var created = false;
+        try
+        {
+            long length;
+            await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                1 << 16, useAsync: true))
+            {
+                created = true;
+                await download(output, token);
+                length = output.Length;
+            }
+            token.ThrowIfCancellationRequested();
+            File.Move(temporary, target, overwrite: true);
+            return length;
+        }
+        catch
+        {
+            if (created)
+                try { File.Delete(temporary); } catch { }
+            throw;
         }
     }
 

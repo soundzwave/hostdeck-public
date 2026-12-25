@@ -117,6 +117,33 @@ public sealed class SyncTests : IDisposable
         Assert.Equal("mine", h.Name);
     }
 
+    [Theory]
+    [InlineData(false, "local edit")]
+    [InlineData(true, "incoming edit")]
+    public void LatestEditWinsWhenLocalSaveHasNotBeenPublished(bool incomingIsNewer, string expectedName)
+    {
+        var host = Host("original", "10.0.0.1");
+        D.Devices.Add(host);
+        FirstRound();
+        var key = "host:" + host.Id;
+        var incoming = host.Clone();
+        incoming.Name = "incoming edit";
+        var incomingTime = Own()[key]!["Modified"]!.GetValue<long>() + 1;
+        Assert.True(SpinWait.SpinUntil(() => Now > incomingTime, 1000));
+
+        host.Name = "local edit";
+        Store.Save();
+        Assert.Equal("original", Own()[key]!["Data"]!["Name"]!.GetValue<string>());
+        if (incomingIsNewer) incomingTime = Now + 1;
+        Other("b", new Rec(key, incomingTime, Node(incoming)));
+        Assert.True(SpinWait.SpinUntil(() => Now > incomingTime, 1000));
+
+        Round();
+
+        Assert.Equal(expectedName, host.Name);
+        Assert.Equal(expectedName, Own()[key]!["Data"]!["Name"]!.GetValue<string>());
+    }
+
     [Fact]
     public void NewerDeletionElsewhereRemovesTheHost()
     {
