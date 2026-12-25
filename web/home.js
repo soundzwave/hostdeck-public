@@ -413,7 +413,7 @@ function reportSection(r) {
     ? t('The error log has {0}, the latest at {1}.', p(r.errors, '{0} entry|{0} entries'), esc(r.last || ''))
     : t('The error log is empty.');
   return `<div class="section" id="report-section"><h3>${t('Report a problem')}</h3>
-    <p>${t('A new GitHub issue opens with the Hostdeck version, Windows and the latest error log entries filled in. Describe what happened and submit it. Issues are public: before submitting, remove addresses, names and anything else that should not be on the internet.')}</p>
+    <p>${t('Review the report locally, remove private details and copy what you want to share. GitHub opens with a blank issue.')}</p>
     <div class="setting"><div class="label">${t('Error log')}<small>${log}</small></div><div class="buttons">
       ${r.errors ? `<button class="btn small" data-act="open-error-log">${t('Open the log')}</button>` : ''}
       <button class="btn small primary" data-act="report-problem">${t('Report a problem')}</button>

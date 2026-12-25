@@ -12,7 +12,7 @@
     <ApplicationVisualStyles>true</ApplicationVisualStyles>
     <AssemblyName>Hostdeck</AssemblyName>
     <RootNamespace>Hostdeck</RootNamespace>
-    <Version>0.2.0-beta</Version>
+    <Version>0.2.1-beta</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>Hostdeck</Product>
     <Description>SSH, WinBox, RDP, VNC and device web UIs in tabs</Description>
@@ -28,6 +28,11 @@
     <DefaultItemExcludes>$(DefaultItemExcludes);installer\**;dist\**;tests\**</DefaultItemExcludes>
     <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
   </PropertyGroup>
+
+  <ItemGroup>
+    <None Update="LICENSE;THIRD-PARTY-NOTICES.md;web\*.LICENSE.txt;web\platforms\*-license.txt"
+          CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 
   <ItemGroup>
     <!-- Served to the terminal WebView through WebResourceRequested, nothing is unpacked to disk. -->

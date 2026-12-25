@@ -28,7 +28,7 @@ static class Program
             File.AppendAllText(Update.ProblemReport.ErrorLog, $"{DateTime.Now:u} {ex}\r\n\r\n");
         }
         catch { }
-        var answer = MessageBox.Show(ex.Message + "\n\n" + Lang.T("Report the problem? A GitHub issue opens with this error and the Hostdeck version. Issues are public: remove addresses and names before submitting."),
+        var answer = MessageBox.Show(ex.Message + "\n\n" + Lang.T("Review a local report for this error? The report is only shared if you copy it into a GitHub issue yourself."),
             Lang.T("Hostdeck — error"), MessageBoxButtons.YesNo, MessageBoxIcon.Error, MessageBoxDefaultButton.Button2);
         if (answer == DialogResult.Yes) Update.ProblemReport.Open(ex);
     }

@@ -10,7 +10,7 @@ English · [Русский](README.ru.md) · [Download](https://github.com/sound
 
 ## Screenshots
 
-The screenshots show demo data: documentation addresses, test servers instead of real devices.
+These screenshots are from 0.1.0-beta and use demo data. The current version shows device and OS icons in the host tiles.
 
 **Hosts** — the session panel on the left, a folder of host cards:
 
@@ -50,7 +50,7 @@ The screenshots show demo data: documentation addresses, test servers instead of
   shell closing (reset, a link that stopped answering) ends the session instead of leaving a frozen tab.
 - **Jump hosts** — a host can be reached *through* another one (like `ssh -J` / `ssh -L`): Hostdeck forwards a local
   port over the jump host's SSH connection, and SSH, SFTP, Telnet, WinBox, RDP, VNC and web tabs all go through it.
-  One connection per jump host is shared by its tabs; chains of up to 5 hops. On MikroTik forwarding needs
+  Tabs share the connection for the same route. Chains support up to five hops, and loops are rejected before connecting. On MikroTik forwarding needs
   `/ip ssh set forwarding-enabled=local`.
 - **Resource monitor** — a line at the bottom of SSH tabs: CPU, memory, disk and uptime of MikroTik
   (`/system resource print`) and Linux hosts (`/proc`, `df`; also load average and network rate), read every 5 s
@@ -61,7 +61,8 @@ The screenshots show demo data: documentation addresses, test servers instead of
   and you press *Log in* yourself; HTTP Basic logins come from the host's saved login. Device cookies live in a
   separate profile; the browser never saves passwords.
 - **Files (SFTP)** with the SSH login: upload by button or drag & drop from Explorer, download files and folders,
-  open a file with a double-click, rename, delete, a transfer queue with progress and cancel.
+  open a file with a double-click, rename, delete, a transfer queue with progress and cancel. A failed transfer keeps an
+  existing copy intact. Replacing an existing remote file requires the server's POSIX rename extension.
 - **Telnet** for devices without SSH: terminal type and window size, automatic login on `Username:` / `Password:`
   prompts, local echo for servers without echo.
 - **Serial port** (console cable): port, speed, 8N1/7E1…, XON/XOFF or RTS/CTS; `COM3:115200` in the search box;
@@ -103,9 +104,10 @@ The screenshots show demo data: documentation addresses, test servers instead of
 - **Animations** — tabs slide, cards and folders unfold, menus fade in; all of it can be turned off in
   *Settings → Interface*.
 - **Updates** from GitHub releases: Hostdeck downloads the MSI, checks its SHA-256 against the release (and, when
-  `Update\signers.txt` lists certificates, its signature), installs it after closing and starts again.
-- **Report a problem** — opens a new GitHub issue with the version, Windows and the latest entries of `error.log`
-  filled in; nothing is sent until you submit it. Issues are public: remove addresses and names first.
+  `Update\signers.txt` lists certificates, its signature). After a successful install Hostdeck starts again unless
+  Windows needs a restart. Installer errors and restart requirements are shown separately.
+- **Report a problem** — previews the Hostdeck and Windows versions and recent errors locally. Remove sensitive
+  details, copy the text you want to share, and paste it into the blank GitHub issue if you choose to submit it.
 - **Interface languages**: English and Russian (*Settings → Interface → Language*).
 
 ## Password vault
@@ -167,9 +169,10 @@ Command line: `Hostdeck.exe [--ssh|--sftp|--winbox|--rdp|--vnc|--telnet user@hos
 ```powershell
 dotnet build
 dotnet test tests\Hostdeck.Tests
-powershell -ExecutionPolicy Bypass -File installer\build.ps1 [-Version 0.2.0-beta]   # MSI into dist\ (WiX 5 from NuGet)
+powershell -ExecutionPolicy Bypass -File installer\build.ps1 -Version 0.2.1-beta
 ```
 
+The build script writes the MSI to `dist\`. The `-Version` argument is optional and overrides the project defaults.
 The tests (sync, vault, address matches, import, servers, updates, signatures…) run in their own temporary folder
 (`HOSTDECK_HOME`) and never touch the real `config.json` or `vault.json`, nor Windows Hello.
 
@@ -185,6 +188,9 @@ installs only updates signed by a listed certificate. Empty (the default): updat
 4. `.github/workflows/release.yml` runs the tests, builds the MSI on a GitHub-hosted Windows runner and publishes the
    release with the CHANGELOG section and the file's SHA-256, which the in-app updater checks. The update check reads
    the releases anonymously, so the repository has to be public for it to work.
+
+The workflow publishes tags such as `v0.2.1-beta` as regular GitHub releases. GitHub excludes releases marked as
+prereleases from the `releases/latest` endpoint used by Hostdeck.
 
 `HOSTDECK_UPDATE_API=<url>` points the update check at another "latest release" endpoint (tests).
 

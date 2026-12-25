@@ -2,6 +2,16 @@
 
 The section of a version (`## 0.1.0-beta …`) becomes the GitHub release notes when the tag `v0.1.0-beta` is pushed.
 
+## 0.2.1-beta — 2026-12-25
+
+- Device and operating-system icons in host cards, the list and the session tree, with automatic detection and a manual override.
+- SFTP downloads and uploads preserve the existing file if the transfer fails. Replacing a remote file requires server support for POSIX rename.
+- Sync compares the time of local saves with incoming edits and keeps deletion records so an offline computer cannot restore an older copy.
+- SSH jump host chains are checked for loops before connecting.
+- The updater reports Windows Installer errors, relaunches Hostdeck after a successful install without a pending reboot, and displays a restart notice when needed.
+- Problem reports open in an editable local preview. The GitHub issue form opens empty. Copy only the text you want to share.
+- The installer includes third-party notices and credits soundzwave and Codex (OpenAI).
+
 ## 0.2.0-beta — 2026-12-11
 
 - Jump hosts: reach a host through another one over SSH (SSH, SFTP, Telnet, WinBox, RDP, VNC and web), chains of up to 5 hops.

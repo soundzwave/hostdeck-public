@@ -1,4 +1,3 @@
-using System.Web;
 using Hostdeck.Update;
 using Xunit;
 
@@ -8,37 +7,31 @@ public sealed class ProblemReportTests
 {
     public ProblemReportTests() => TestHome.Reset();
 
-    static (string Page, string Title, string Text) Parse(string url)
+    [Fact]
+    public void ErrorStaysInLocalReportAndIssueUrlIsBlank()
     {
-        var uri = new Uri(url);
-        var query = HttpUtility.ParseQueryString(uri.Query);
-        return (uri.GetLeftPart(UriPartial.Path), query["title"]!, query["body"]!);
+        var report = ProblemReport.BuildText(new InvalidOperationException("boom at 10.0.0.1"));
+        var issue = new Uri(ProblemReport.NewIssueUrl);
+
+        Assert.Contains("InvalidOperationException: boom at 10.0.0.1", report);
+        Assert.Equal(Updater.ProjectPage + "/issues/new", issue.AbsoluteUri);
+        Assert.Empty(issue.Query);
+        Assert.Empty(issue.Fragment);
     }
 
     [Fact]
-    public void ErrorGoesIntoANewIssue()
-    {
-        var (page, title, text) = Parse(ProblemReport.Url(new InvalidOperationException("boom at 10.0.0.1")));
-
-        Assert.Equal(Updater.ProjectPage + "/issues/new", page);
-        Assert.Contains("InvalidOperationException: boom at 10.0.0.1", title);
-        Assert.Contains("boom at 10.0.0.1", text);
-    }
-
-    [Fact]
-    public void LongLogKeepsTheNewestErrorsHeadsAndAShortAddress()
+    public void LongLogKeepsTheNewestErrorHeadingsAndLimitsThePreview()
     {
         var entries = Enumerable.Range(1, 5).Select(i => $"2026-11-0{i} 08:00:00Z System.Exception: entry {i}\r\n" + new string('x', 4000));
         File.WriteAllText(ProblemReport.ErrorLog, string.Join("\r\n\r\n", entries) + "\r\n\r\n");
 
-        var url = ProblemReport.Url(null);
-        var (_, _, text) = Parse(url);
+        var text = ProblemReport.BuildText(null);
 
         // The last three errors, each with its time and message; the older ones are left out.
         Assert.Contains("entry 3", text);
         Assert.Contains("entry 5", text);
         Assert.DoesNotContain("entry 2", text);
-        Assert.True(url.Length < 8000, $"address of {url.Length} characters");
+        Assert.True(text.Length < 3500, $"report of {text.Length} characters");
     }
 
     [Fact]

@@ -276,7 +276,7 @@ sealed class MainForm : Form, IShell
                 break;
             case "updateCheck": _ = CheckUpdatesAsync(report: true); break;
             case "updateInstall": InstallUpdate(); break;
-            case "report": ProblemReport.Open(); break;
+            case "report": ProblemReport.Open(owner: this); break;
             case "errorLog": OpenPath(ProblemReport.ErrorLog); break;
             case "restart": Application.Restart(); break; // a new language is read at start
         }

@@ -5,26 +5,27 @@ using Hostdeck.UI;
 namespace Hostdeck.Update;
 
 /// <summary>
-/// “Report a problem”: a new issue in the GitHub repository with the version, Windows and the error (or the latest
-/// entries of error.log) filled in. Nothing is sent by itself: the issue form opens in the browser, the person
-/// adds what happened, can edit everything and submits it. GitHub issues are public, and error texts may name
-/// hosts: the settings page and the error dialog say so before the form opens.
+/// Builds an editable local report. The browser only gets the address of the blank GitHub issue form.
 /// </summary>
 static class ProblemReport
 {
-    /// <summary>Characters of error text: with the rest, the address stays far below what a web server takes.</summary>
+    /// <summary>Maximum number of error characters in a report.</summary>
     const int ErrorLimit = 3000;
     const int LogEntries = 3;
     const int EntryLimit = ErrorLimit / LogEntries;
 
     public static string ErrorLog => Path.Combine(Store.LocalDir, "error.log");
+    public const string NewIssueUrl = Updater.ProjectPage + "/issues/new";
 
-    public static void Open(Exception? error = null) => WebPage.OpenUrl(Url(error));
-
-    /// <summary>The new-issue page; <paramref name="error"/> — the error that was just shown, otherwise error.log is used.</summary>
-    public static string Url(Exception? error)
+    public static void Open(Exception? error = null, IWin32Window? owner = null)
     {
-        var title = $"Hostdeck {HomeView.Version}: " + (error == null ? "" : Cut($"{error.GetType().Name}: {error.Message}", 120));
+        using var preview = new Preview(BuildText(error));
+        if (preview.ShowDialog(owner) == DialogResult.OK) WebPage.OpenUrl(NewIssueUrl);
+    }
+
+    /// <summary>Text for the local preview, based on the current exception or the last entries of error.log.</summary>
+    public static string BuildText(Exception? error)
+    {
         // Each error reads from the top: its time and message, then where it happened.
         var details = error != null
             ? Cut(error.ToString(), ErrorLimit)
@@ -43,9 +44,42 @@ static class ProblemReport
                 .AppendLine("```")
                 .AppendLine(details)
                 .AppendLine("```");
-        return Updater.ProjectPage + "/issues/new" +
-               "?title=" + Uri.EscapeDataString(title) +
-               "&body=" + Uri.EscapeDataString(text.ToString());
+        return text.ToString();
+    }
+
+    sealed class Preview : DialogBase
+    {
+        public Preview(string text) : base(Lang.T("Report a problem"))
+        {
+            Paragraph(Lang.T("Review this report locally. Remove addresses, names and other private details before copying it into a public GitHub issue."));
+            var report = new TextBox
+            {
+                Text = text,
+                Multiline = true,
+                AcceptsReturn = true,
+                ScrollBars = ScrollBars.Vertical,
+                Width = 440,
+                Height = 290,
+                AccessibleName = Lang.T("Report text"),
+            };
+            Wide(report);
+            var copied = Hint("");
+            report.TextChanged += (_, _) => copied.Text = "";
+            AddButton(Lang.T("Copy report"), (_, _) =>
+            {
+                if (report.Text.Length == 0) return;
+                try
+                {
+                    Clipboard.SetText(report.Text);
+                    copied.Text = Lang.T("Report copied. Paste it into the issue if you choose to share it.");
+                }
+                catch (Exception ex) when (ex is ExternalException or ThreadStateException)
+                {
+                    copied.Text = Lang.T("Could not copy the report. Select the text and try copying it again.");
+                }
+            });
+            Finish(Lang.T("Open blank GitHub issue"), Lang.T("Close"));
+        }
     }
 
     /// <summary>error.log entries, oldest first; each starts with its time ("2026-11-02 08:09:13Z …").</summary>
