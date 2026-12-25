@@ -81,6 +81,6 @@ WebView2 Runtime (в Windows 11 есть).
 
 ## Авторы и лицензия
 
-soundzwave и Claude (Anthropic). [Лицензия MIT](LICENSE); сторонние компоненты — [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+soundzwave и Codex (OpenAI). [Лицензия MIT](LICENSE); сторонние компоненты — [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 MikroTik, RouterOS и WinBox — товарные знаки их владельца; Hostdeck не связан с MikroTik.

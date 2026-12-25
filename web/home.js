@@ -313,7 +313,7 @@ function renderSettings() {
     ${updateSection(S.update || {})}
     ${reportSection(S.report || {})}
     <div class="section" id="about-section"><h3>${t('About')}</h3><p>${t('Hostdeck {0} — SSH, SFTP, Telnet, COM port, WinBox, RDP, VNC, web interfaces and local terminals in tabs.', esc(S.version))}<br>${t('Settings: {0}', `<span class="mono">${esc(S.configPath)}</span>`)}</p>
-      <p>${t('Authors: {0} and {1}.', 'soundzwave', 'Claude (Anthropic)')} ${t('Open source under the MIT License.')}</p>
+      <p>${t('Authors: {0} and {1}.', 'soundzwave', 'Codex (OpenAI)')} ${t('Open source under the MIT License.')}</p>
       <div class="buttons"><button class="btn" data-act="open-project">${icon('link')}${t('Project on GitHub')}</button></div></div>`;
   updateHighlightPreview();
   updateBackgroundPreview();

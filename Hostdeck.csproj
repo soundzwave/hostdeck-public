@@ -16,7 +16,7 @@
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>Hostdeck</Product>
     <Description>SSH, WinBox, RDP, VNC and device web UIs in tabs</Description>
-    <Authors>soundzwave, Claude (Anthropic)</Authors>
+    <Authors>soundzwave, Codex (OpenAI)</Authors>
     <Copyright>Copyright © 2026 soundzwave. MIT License.</Copyright>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <!-- Rendered from assets/icon.svg (32 px and up) and assets/icon-small.svg (16–24 px). -->

@@ -214,6 +214,6 @@ installs only updates signed by a listed certificate. Empty (the default): updat
 
 ## Authors and license
 
-soundzwave and Claude (Anthropic). [MIT License](LICENSE); third-party components: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+soundzwave and Codex (OpenAI). [MIT License](LICENSE); third-party components: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 MikroTik, RouterOS and WinBox are trademarks of their owner; Hostdeck is not affiliated with MikroTik.
