@@ -170,16 +170,48 @@ static partial class Updater
     public static void InstallAfterExit(string msi)
     {
         var exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Hostdeck", "Hostdeck.exe");
-        static string Quote(string s) => "'" + s.Replace("'", "''") + "'";
-        var script =
-            $"Wait-Process -Id {Environment.ProcessId} -ErrorAction SilentlyContinue; " +
-            $"Start-Process msiexec.exe -ArgumentList ('/i \"{{0}}\" /passive /norestart' -f {Quote(msi)}) -Wait; " +
-            $"if (Test-Path {Quote(exe)}) {{ Start-Process {Quote(exe)} }}";
+        var dialog = $$"""
+            function Show-UpdateMessage($message, $icon) {
+                Add-Type -AssemblyName System.Windows.Forms
+                [void][System.Windows.Forms.MessageBox]::Show($message, {{Quote(Lang.T("Hostdeck — update"))}}, 'OK', $icon)
+            }
+            """;
+        var script = dialog + "\n" + BuildInstallScript(msi, exe, Environment.ProcessId);
         Process.Start(new ProcessStartInfo("powershell.exe",
             $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand {Convert.ToBase64String(Encoding.Unicode.GetBytes(script))}")
         {
             UseShellExecute = false,
             CreateNoWindow = true,
         });
+    }
+
+    static string Quote(string s) => "'" + s.Replace("'", "''") + "'";
+
+    internal static string BuildInstallScript(string msi, string exe, int processId)
+    {
+        var launchFailed = Lang.T("Could not start Windows Installer. {0}");
+        var installFailed = Lang.T("The update was not installed: {0}", Lang.T("Windows Installer returned code {0}."));
+        var rebootRequired = Lang.T("Restart Windows to finish installing the Hostdeck update.");
+        return $$"""
+            Wait-Process -Id {{processId}} -ErrorAction SilentlyContinue
+            try {
+                $installer = Start-Process msiexec.exe -ArgumentList ('/i "{0}" /passive /norestart' -f {{Quote(msi)}}) -Wait -PassThru -ErrorAction Stop
+            }
+            catch {
+                Show-UpdateMessage ({{Quote(launchFailed)}} -f $_.Exception.Message) 'Error'
+                exit 1
+            }
+            $code = $installer.ExitCode
+            if ($code -eq 0) {
+                if (Test-Path -LiteralPath {{Quote(exe)}}) { Start-Process {{Quote(exe)}} }
+            }
+            elseif ($code -eq 3010) {
+                Show-UpdateMessage {{Quote(rebootRequired)}} 'Information'
+            }
+            elseif ($code -ne 1641) {
+                Show-UpdateMessage ({{Quote(installFailed)}} -f $code) 'Error'
+            }
+            exit $code
+            """;
     }
 }

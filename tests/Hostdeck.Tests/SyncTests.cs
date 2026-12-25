@@ -158,6 +158,32 @@ public sealed class SyncTests : IDisposable
     }
 
     [Fact]
+    public void OldDeletionStillBlocksStaleHostAfterSyncRestarts()
+    {
+        FirstRound();
+        var host = Host("deleted host", "10.0.0.1");
+        var key = "host:" + host.Id;
+        var deletionTime = Now - (long)TimeSpan.FromDays(181).TotalMilliseconds;
+        Other("active", new Rec(key, deletionTime, Deleted: true));
+        Round();
+
+        // An older client can drop its old tombstone and an offline client can still have the host.
+        Other("active");
+        Other("offline", new Rec(key, deletionTime - 1000, Node(host)));
+        FirstRound(); // Reload the persisted sync state.
+
+        Assert.Empty(D.Devices);
+        var published = Own()[key]!;
+        Assert.True(published["Deleted"]!.GetValue<bool>());
+        Assert.Equal(deletionTime, published["Modified"]!.GetValue<long>());
+
+        // A deliberate later edit can still bring the host back.
+        Other("offline", new Rec(key, Later, Node(host)));
+        Round();
+        Assert.Equal(host.Id, Assert.Single(D.Devices).Id);
+    }
+
+    [Fact]
     public void OlderDeletionElsewhereKeepsTheHost()
     {
         var h = Host("r1", "10.0.0.1");

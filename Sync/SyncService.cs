@@ -15,7 +15,8 @@ namespace Hostdeck.Sync;
 /// Each computer writes only its own file, devices/&lt;id&gt;.json — a snapshot of every record with the time it last
 /// changed, plus tombstones for deletions — so OneDrive never sees two writers of one file. Each computer reads
 /// the others' files and takes, record by record, the newest version (the last edit wins). A record missing
-/// from another computer's file is not a deletion, so a new computer cannot wipe anything.
+/// from another computer's file is not a deletion, so a new computer cannot wipe anything. Tombstones
+/// are retained because a computer that has been offline can still have an older copy of a deleted record.
 ///
 /// Saves stamp changes by comparing the records with sync-state.json (per computer). Publishing is debounced.
 /// Secrets travel sealed with the vault key; vault-key.json holds that key wrapped by the master password, so
@@ -26,7 +27,6 @@ static class SyncService
 {
     const int Format = 1;
     const string SecretPrefix = "secret:";
-    static readonly long TombstoneLife = (long)TimeSpan.FromDays(180).TotalMilliseconds;
 
     /// <summary>Settings that follow the person; the rest (window, paths, open tabs, sync itself) stays per computer.</summary>
     static readonly string[] Roaming =
@@ -260,9 +260,6 @@ static class SyncService
             change = Merge(others);
             var local = LocalRecords();
             CaptureChanges(local, Secrets == SecretsState.Shared);
-            var now = Now();
-            foreach (var (key, known) in state.Records.ToList())
-                if (known.Deleted && now - known.Modified > TombstoneLife) state.Records.Remove(key);
             WriteOwn(local);
             SaveState();
             LastSync = DateTime.Now;
