@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -510,7 +511,7 @@ static class SyncService
         var existing = list[index];
         keepLocal?.Invoke(existing, incoming);
         foreach (var p in typeof(T).GetProperties())
-            if (p.CanWrite && p.CanRead && p.GetCustomAttributes(typeof(JsonIgnoreAttribute), true).Length == 0)
+            if (p.CanWrite && p.CanRead && p.GetCustomAttribute<JsonIgnoreAttribute>()?.Condition != JsonIgnoreCondition.Always)
                 p.SetValue(existing, p.GetValue(incoming));
         return true;
     }

@@ -130,6 +130,7 @@ static class Csv
         {
             Host = host,
             Protocol = protocol.Value,
+            Platform = DevicePlatforms.Infer(cell(Column.Kind))?.Id,
             Kind = ParseKind(cell(Column.Kind)) ?? protocol switch
             {
                 Protocol.WinBox => DeviceKind.MikroTik,

@@ -38,6 +38,9 @@ The screenshots show demo data: documentation addresses, test servers instead of
   open tab, sections, local terminals and the vault state. Ctrl+B hides it; drag its edge to resize.
 - **Hosts tab** (as in Termius): host cards or a list, folders (`group/subgroup`), search, quick connect
   `user@host:port`, host editor, *Keys & passwords*, *Known hosts*, *Settings*.
+- **Device and OS icons** in the cards, list and session tree. Hostdeck uses names, addresses and available
+  SSH identity information to choose an icon. Override it in the host editor under *Device / OS icon*.
+  Detection uses the current connection and does not change the default connection protocol.
 - **Folders** — *New folder* on the Hosts tab and in the session panel (`a/b` creates both levels); a folder stays
   while empty and can then be deleted. **Drag & drop** hosts and folders onto a folder, a host (into its folder) or
   empty space (the root); hovering over a closed folder opens it.

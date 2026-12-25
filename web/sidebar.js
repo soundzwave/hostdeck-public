@@ -80,7 +80,7 @@ function buildTree() {
   return root;
 }
 
-const matches = (d, w) => [d.title, d.host, d.group, d.effectiveUser].some(v => v && v.toLowerCase().includes(w));
+const matches = (d, w) => [d.title, d.host, d.group, d.effectiveUser, d.platformName].some(v => v && v.toLowerCase().includes(w));
 
 function visibleRows() {
   const q = ui.query.trim().toLowerCase();
@@ -111,7 +111,7 @@ const folderRow = r =>
 
 function hostRow(r) {
   const d = r.d, live = S.open[d.id];
-  const tip = [d.host, PROTO[d.preferred], connectInfo(d), d.jumpHost ? t('via {0}', d.jumpHost) : ''].filter(Boolean).join(' · ');
+  const tip = [d.host, d.platformName, PROTO[d.preferred], connectInfo(d), d.jumpHost ? t('via {0}', d.jumpHost) : ''].filter(Boolean).join(' · ');
   return `<div class="tr host" data-key="${esc(r.key)}" style="--d:${r.depth}" title="${esc(tip)}"${drag()}>${tile(d, 'xs')}` +
     `<span class="nm">${esc(d.title)}${r.showGroup && d.group ? `<small>${esc(d.group)}</small>` : ''}</span>` +
     (live ? `<span class="live ${live}" title="${esc(t('Open in a tab'))}"></span>` : `<span class="proto p-${d.preferred}">${PROTO[d.preferred]}</span>`) + `</div>`;

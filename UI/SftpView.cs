@@ -94,6 +94,7 @@ sealed class SftpView : UserControl, ITabContent
 
         SftpClient? c = null;
         JumpLease? lease = null;
+        var endpoint = DevicePlatformObservation.For(Device, "");
         try
         {
             if (jump != null)
@@ -120,6 +121,7 @@ sealed class SftpView : UserControl, ITabContent
                 if (session == generation) Lost();
             });
             SetState(TabState.Connected);
+            if (FindForm() is MainForm main) main.ObservePlatform(Device, endpoint, DevicePlatforms.Infer(c.ConnectionInfo.ServerVersion));
             Status("");
             // After a reconnect: back to the folder that was open, or home if it is gone.
             var home = c.WorkingDirectory;

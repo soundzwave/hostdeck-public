@@ -24,6 +24,10 @@ sealed class Device
     public string Name { get; set; } = "";
     public string Group { get; set; } = "";
     public DeviceKind Kind { get; set; } = DeviceKind.MikroTik;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Platform { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DevicePlatformObservation? ObservedPlatform { get; set; }
     public Protocol Protocol { get; set; } = Protocol.Auto;
     public string Host { get; set; } = "";
     public int SshPort { get; set; } = 22;

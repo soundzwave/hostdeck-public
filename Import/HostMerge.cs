@@ -168,6 +168,7 @@ static class HostMerge
         if (t.Name.Trim().Length == 0 && s.Name.Trim().Length > 0) t.Name = s.Name;
         if (t.Group.Length == 0 && s.Group.Length > 0) t.Group = s.Group;
         if (t.Kind == DeviceKind.Other && s.Kind != DeviceKind.Other) t.Kind = s.Kind;
+        t.Platform ??= s.Platform;
         foreach (var p in PortProtocols)
             if (t.PortFor(p) == Defaults.PortFor(p) && s.PortFor(p) != Defaults.PortFor(p)) t.SetPort(p, s.PortFor(p));
         if (t.CredentialId == null && !t.HasPassword && t.PasswordProtected == null && s.CredentialId != null) t.CredentialId = s.CredentialId;

@@ -50,6 +50,7 @@ sealed class SshView : TerminalView
 
         SshClient? c = null;
         JumpLease? lease = null;
+        var endpoint = DevicePlatformObservation.For(device, "");
         try
         {
             if (jump != null) lease = await Jump.ForwardAsync(device, SshLogin.Port(device), Data, this, Info);
@@ -72,8 +73,9 @@ sealed class SshView : TerminalView
             via = lease;
             askCredentials = false;
             SetState(TabState.Connected);
+            if (FindForm() is MainForm main) main.ObservePlatform(device, endpoint, DevicePlatforms.Infer(c.ConnectionInfo.ServerVersion));
             StartReader(sh, session, "ssh " + device.Host);
-            _ = MonitorAsync(session, c, login);
+            _ = MonitorAsync(session, c, login, endpoint);
         }
         catch (Exception ex)
         {
@@ -153,7 +155,7 @@ sealed class SshView : TerminalView
     /// of the same connection. A server that allows one channel per connection gets a second, silent connection
     /// with the same login — only a saved MikroTik host, never one whose system is a guess.
     /// </summary>
-    async Task MonitorAsync(int session, SshClient main, Login login)
+    async Task MonitorAsync(int session, SshClient main, Login login, DevicePlatformObservation endpoint)
     {
         if (device.Kind is DeviceKind.Cisco or DeviceKind.Aruba or DeviceKind.Windows) return;
         monitorSession = session;
@@ -216,6 +218,8 @@ sealed class SshView : TerminalView
                     continue;
                 }
                 bar.SetStats(stats);
+                if (FindForm() is MainForm form)
+                    form.ObservePlatform(device, endpoint, DevicePlatforms.Find(monitor.System == HostSystem.RouterOs ? "mikrotik" : "linux"));
                 await Task.Delay(monitor.WantsSecondReading ? TimeSpan.FromSeconds(1.5) : MonitorInterval);
             }
         }

@@ -94,6 +94,7 @@ static class WebPage
             ".html" => "text/html; charset=utf-8",
             ".js" => "text/javascript; charset=utf-8",
             ".css" => "text/css; charset=utf-8",
+            ".svg" => "image/svg+xml",
             _ => "application/octet-stream",
         };
         e.Response = core.Environment.CreateWebResourceResponse(stream, 200, "OK", "Content-Type: " + mime);

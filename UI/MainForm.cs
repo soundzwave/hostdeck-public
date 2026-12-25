@@ -166,6 +166,17 @@ sealed class MainForm : Form, IShell
         }
     }
 
+    internal void ObservePlatform(Device device, DevicePlatformObservation endpoint, DevicePlatform? platform)
+    {
+        if (!data.Devices.Contains(device) || !endpoint.Matches(device) || !DevicePlatforms.Remember(device, platform)) return;
+        try { Store.Save(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            home.Toast(Lang.T("Could not save the detected platform. {0}", ex.Message), "error");
+        }
+        home.SendState();
+    }
+
     void OpenDiag(Device d)
     {
         var view = new DiagView(d, data);

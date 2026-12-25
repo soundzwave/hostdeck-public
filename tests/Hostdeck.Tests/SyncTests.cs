@@ -103,6 +103,24 @@ public sealed class SyncTests : IDisposable
     }
 
     [Fact]
+    public void PlatformChoiceAndSshEvidenceTravelWithAnExistingHost()
+    {
+        var host = Host("router", "10.0.0.1");
+        D.Devices.Add(host);
+        FirstRound();
+
+        var update = host.Clone();
+        update.Platform = "eltex";
+        update.ObservedPlatform = DevicePlatformObservation.For(update, "linux");
+        Other("b", new Rec("host:" + host.Id, Later, Node(update)));
+        Round();
+
+        Assert.Same(host, Assert.Single(D.Devices));
+        Assert.Equal("eltex", host.Platform);
+        Assert.Equal(update.ObservedPlatform, host.ObservedPlatform);
+    }
+
+    [Fact]
     public void OlderEditElsewhereLoses()
     {
         var h = Host("mine", "10.0.0.1");

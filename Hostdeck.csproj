@@ -32,6 +32,7 @@
   <ItemGroup>
     <!-- Served to the terminal WebView through WebResourceRequested, nothing is unpacked to disk. -->
     <EmbeddedResource Include="web\*" LogicalName="web/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="web\platforms\*" LogicalName="web/platforms/%(Filename)%(Extension)" />
     <!-- Translations: lang/ru.json maps the English strings of the code and pages to Russian (Lang.cs). -->
     <EmbeddedResource Include="lang\*.json" LogicalName="lang/%(Filename)%(Extension)" />
     <EmbeddedResource Include="assets\app.ico" LogicalName="app.ico" />

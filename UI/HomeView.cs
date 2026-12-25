@@ -120,10 +120,12 @@ sealed class HomeView : UserControl, ITabContent
             var credential = data.FindCredential(d.CredentialId);
             var hasOwn = d.HasPassword || d.PasswordProtected != null;
             var effectiveUser = d.User.Length > 0 ? d.User : credential?.User ?? (hasOwn ? "" : def?.User ?? s.DefaultUser);
+            var platform = DevicePlatforms.Resolve(d);
             return (object)new
             {
                 id = d.Id, name = d.Name, title = d.Title, group = d.Group, kind = d.Kind.ToString(), protocol = d.Protocol.ToString(),
                 preferred = d.PreferredProtocol(s.DoubleClick).ToString(), host = d.Host,
+                platformId = d.Platform, platformName = platform?.Name, platformIcon = platform?.Icon,
                 sshPort = d.SshPort, winboxPort = d.WinBoxPort, rdpPort = d.RdpPort, vncPort = d.VncPort, telnetPort = d.TelnetPort, webPort = d.WebPort,
                 baudRate = d.BaudRate, serialFormat = d.SerialFormat, flowControl = d.FlowControl.ToString(),
                 user = d.User, credentialId = d.CredentialId, hasPassword = hasOwn, keyFile = d.KeyFile, notes = d.Notes, effectiveUser,
@@ -154,6 +156,8 @@ sealed class HomeView : UserControl, ITabContent
             configPath = Store.RoamingDir,
             projectUrl = Updater.ProjectPage,
             devices = DeviceDtos(data),
+            platforms = DevicePlatforms.All.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
+                .Select(p => new { id = p.Id, name = p.Name, network = p.Network }),
             folders = data.Folders,
             credentials = data.Credentials.Select(c => new
             {
@@ -395,6 +399,7 @@ sealed class HomeView : UserControl, ITabContent
         d.Name = Str(h, "name") ?? "";
         d.Group = Str(h, "group") ?? "";
         d.Kind = Enum.TryParse<DeviceKind>(Str(h, "kind"), out var kind) ? kind : DeviceKind.Other;
+        d.Platform = DevicePlatforms.Find(Str(h, "platformId"))?.Id;
         d.SshPort = Int(h, "sshPort", 22);
         d.WinBoxPort = Int(h, "winboxPort", 8291);
         d.RdpPort = Int(h, "rdpPort", 3389);
@@ -408,6 +413,7 @@ sealed class HomeView : UserControl, ITabContent
         d.KeyFile = Str(h, "keyFile") ?? "";
         d.Notes = Str(h, "notes") ?? "";
         d.JumpHostId = Str(h, "jumpHostId") is { Length: > 0 } jumpId && jumpId != d.Id && data.Devices.Any(x => x.Id == jumpId) ? jumpId : null;
+        if (d.ObservedPlatform is { } observation && !observation.Matches(d)) d.ObservedPlatform = null;
         d.CredentialId = linked ? credentialId : null;
         d.User = linked ? "" : Str(h, "user") ?? "";
 

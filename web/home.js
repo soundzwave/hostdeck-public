@@ -95,7 +95,7 @@ function folderChildren(path) {
   return [...counts].map(([name, count]) => ({ name, full: prefix + name, count })).sort((a, b) => cmp(a.name, b.name));
 }
 
-const matches = (d, w) => [d.title, d.host, d.group, d.effectiveUser, d.notes].some(v => v && v.toLowerCase().includes(w));
+const matches = (d, w) => [d.title, d.host, d.group, d.effectiveUser, d.notes, d.platformName].some(v => v && v.toLowerCase().includes(w));
 const looksLikeTarget = t => t && (isUrl(t) || (!/\s/.test(t) && /^[\w.\-:@\[\]]+$/.test(t)));
 
 function renderHosts() {
@@ -164,10 +164,10 @@ const hostActions = d =>
 
 const hostCard = d =>
   `<div class="card" data-host="${d.id}" draggable="true">${tile(d)}<div class="meta"><div class="name">${esc(d.title)}</div>` +
-  `<div class="sub">${[d.title !== d.host ? d.host : '', PROTO[d.preferred], connectInfo(d)].filter(Boolean).map(esc).join(' · ')}</div></div>${hostActions(d)}</div>`;
+  `<div class="sub">${[d.title !== d.host ? d.host : '', d.platformName, PROTO[d.preferred], connectInfo(d)].filter(Boolean).map(esc).join(' · ')}</div></div>${hostActions(d)}</div>`;
 
 const hostRow = d =>
-  `<div class="row" data-host="${d.id}" draggable="true">${tile(d, true)}<div class="name">${esc(d.title)}</div><div class="c">${esc(d.host)}</div>` +
+  `<div class="row" data-host="${d.id}" draggable="true">${tile(d, 'small')}<div class="name">${esc(d.title)}</div><div class="c">${esc(d.host)}</div>` +
   `<div><span class="chip p-${d.preferred}">${PROTO[d.preferred]}</span></div><div class="c">${esc(connectInfo(d) || '—')}</div>` +
   `<div class="c">${esc(d.group || '—')}</div>${hostActions(d)}</div>`;
 
@@ -541,6 +541,8 @@ function editHost(id, duplicate, group) {
   const def = S.credentials.find(c => c.isDefault);
   const state = {};
   const serial = d.protocol === 'Serial';
+  const platformOptions = network => (S.platforms ?? []).filter(p => p.network === network).map(p =>
+    `<option value="${esc(p.id)}" ${p.id === d.platformId ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
   const body =
     `<div class="net">${field(t('Address'), `<input class="in" name="host" value="${esc(serial ? '' : d.host)}" placeholder="${t('IP or name, host:port allowed')}">`)}</div>` +
     `<div class="com">${field(t('COM port'), `<div class="serial-grid">` +
@@ -552,6 +554,9 @@ function editHost(id, duplicate, group) {
     field(t('Name'), `<input class="in" name="name" value="${esc(d.name)}" placeholder="${t('how to show it in the list')}">`) +
     `<div class="cols">${field(t('Group'), `<input class="in" name="group" list="groups-list" value="${esc(d.group)}" placeholder="${t('no group')}">`)}` +
     field(t('Type'), `<select class="in" name="kind">${Object.entries(KIND).map(([k, v]) => `<option value="${k}" ${k === d.kind ? 'selected' : ''}>${v}</option>`).join('')}</select>`) + `</div>` +
+    field(t('Device / OS icon'), `<select class="in" name="platformId"><option value="">${esc(d.platformName && !d.platformId ? t('Auto — {0}', d.platformName) : t('Auto'))}</option>
+      <optgroup label="${esc(t('Network equipment'))}">${platformOptions(true)}</optgroup>
+      <optgroup label="${esc(t('Operating systems'))}">${platformOptions(false)}</optgroup></select>`) +
     field(t('Double-click opens'), `<div class="seg" id="proto">${['Auto', ...Object.keys(PROTO)].map(p =>
       `<button type="button" data-p="${p}" class="${p === d.protocol ? 'on' : ''}">${p === 'Auto' ? t('Auto') : PROTO[p]}</button>`).join('')}</div>`) +
     `<div class="net">${field(t('Ports'), `<div class="ports">${port('SSH', 'sshPort', d.sshPort)}${port('WinBox', 'winboxPort', d.winboxPort)}` +
@@ -618,7 +623,7 @@ function editHost(id, duplicate, group) {
         sshPort: +val('sshPort') || 22, winboxPort: +val('winboxPort') || 8291, rdpPort: +val('rdpPort') || 3389, vncPort: +val('vncPort') || 5900,
         telnetPort: +val('telnetPort') || 23, webPort: +val('webPort') || 443, baudRate: +val('baudRate') || 9600, serialFormat: val('serialFormat'), flowControl: val('flowControl'),
         user: val('user').trim(), credentialId: credSel.value || null, keyFile: val('keyFile').trim(), notes: val('notes'),
-        jumpHostId: val('jumpHostId') || null,
+        jumpHostId: val('jumpHostId') || null, platformId: val('platformId') || null,
       },
       password: val('password') || null, clearPassword: !!state.clear_password,
     });

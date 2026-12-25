@@ -45,10 +45,7 @@ const ICONS = {
   pause: '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>',
 };
 const icon = name => `<svg class="i" viewBox="0 0 24 24">${ICONS[name] || ''}</svg>`;
-const WIN_LOGO = '<svg viewBox="0 0 24 24" fill="#fff"><path d="M3 5.6 10.4 4.6v6.9H3zM11.4 4.4 21 3v8.5h-9.6zM3 12.5h7.4v6.9L3 18.4zM11.4 12.5H21V21l-9.6-1.4z"/></svg>';
-
 const KIND = { MikroTik: 'MikroTik', Cisco: 'Cisco', Aruba: 'Aruba', Windows: 'Windows', Linux: 'Linux', Other: t('Other') };
-const KIND_TILE = { MikroTik: 'MT', Cisco: 'CS', Aruba: 'AR', Linux: 'LX' };
 const PROTO = { Ssh: 'SSH', WinBox: 'WinBox', Rdp: 'RDP', Vnc: 'VNC', Telnet: 'Telnet', Web: t('Web'), Serial: 'COM' };
 const PROTO_ICON = { WinBox: 'window', Rdp: 'monitor', Vnc: 'monitor', Web: 'globe' };
 const isUrl = t => /^https?:\/\/\S+$/i.test(t.trim());
@@ -58,10 +55,18 @@ const protocolsFor = d => d.preferred === 'Serial' ? ['Serial'] : Object.keys(PR
 /** Login for network hosts, line settings for COM ports. */
 const connectInfo = d => d.preferred === 'Serial' ? `${d.baudRate} ${d.serialFormat}` : d.effectiveUser;
 
-/** Coloured tile with the device kind; size is 'small' (30 px), 'xs' (20 px) or default (40 px). */
+/** Platform tile; size is 'small' (30 px), 'xs' (20 px) or default (40 px). */
 function tile(d, size) {
-  const inner = d.kind === 'Windows' ? WIN_LOGO : esc(KIND_TILE[d.kind] || (d.title[0] || '?').toUpperCase());
-  return `<div class="tile k-${d.kind}${size ? ' ' + size : ''}">${inner}</div>`;
+  const classes = size ? ' ' + size : '';
+  if (d.platformIcon && /^[a-z0-9-]+$/.test(d.platformIcon)) {
+    const generic = d.platformIcon === 'network' || d.platformIcon === 'server';
+    const mark = generic ? d.platformName.split(/[ /]/)[0].slice(0, 3).toUpperCase() : '';
+    return `<div class="tile platform${generic ? ' generic' : ''}${classes}" title="${esc(d.platformName)}">` +
+      `<img alt="${esc(d.platformName)}" src="/platforms/${d.platformIcon}.svg">` +
+      (mark ? `<span aria-hidden="true">${esc(mark)}</span>` : '') + '</div>';
+  }
+  const inner = d.preferred === 'Serial' ? icon('terminal') : esc((d.title[0] || '?').toUpperCase());
+  return `<div class="tile k-Other${classes}">${inner}</div>`;
 }
 
 // ── request/response with the C# side ──
