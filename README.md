@@ -10,11 +10,15 @@ English · [Русский](README.ru.md) · [Download](https://github.com/sound
 
 ## Screenshots
 
-These screenshots are from 0.1.0-beta and use demo data. The current version shows device and OS icons in the host tiles.
+Hostdeck 0.2.1-beta with demo data. Device and OS icons appear in the host cards and session tree.
 
-**Hosts** — the session panel on the left, a folder of host cards:
+![Host cards and the session tree with device and OS icons](docs/screenshots/hosts.jpg)
 
-![Hosts tab and the session panel](docs/screenshots/hosts.png)
+[Host list and session tree](docs/screenshots/hosts-list.jpg) · [Local problem report preview](docs/screenshots/problem-report.jpg)
+
+### Connection examples
+
+These demo screenshots are from 0.1.0-beta.
 
 **SSH** — states, IP and MAC addresses and interface names highlighted in the output, the resource monitor at the bottom:
 
