@@ -6,7 +6,7 @@ SSH, SFTP, Telnet, serial port, WinBox, RDP, VNC, device web interfaces and loca
 in the tabs of one window, with an encrypted vault for passwords and keys. For Windows 10/11; made by a network
 engineer for MikroTik, Cisco and Linux work, MobaXterm-style.
 
-English · [Русский](README.ru.md) · [Download](https://github.com/soundzwave/hostdeck/releases/latest)
+English · [Русский](README.ru.md) · [Download](https://github.com/soundzwave/hostdeck-public/releases/latest)
 
 An experimental native **Linux ARM64 / buntOS (Lenovo TB375FC)** frontend is available:
 [installation, build and platform differences](linux/README.md). It shares the web UI and
@@ -90,7 +90,7 @@ The screenshots show demo data: documentation addresses, test servers instead of
 
 ## Install
 
-Download `Hostdeck-<version>-x64.msi` from [Releases](https://github.com/soundzwave/hostdeck/releases). It installs for
+Download `Hostdeck-<version>-x64.msi` from [Releases](https://github.com/soundzwave/hostdeck-public/releases). It installs for
 the current user into `%LocalAppData%\Programs\Hostdeck` (no administrator rights), with Start menu and desktop
 shortcuts; .NET is included. The MSI is not code-signed yet, so Windows SmartScreen may warn on the first run
 (*More info → Run anyway*). Microsoft Edge WebView2 Runtime is required (it is part of Windows 11).

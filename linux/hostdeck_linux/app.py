@@ -303,7 +303,7 @@ document.documentElement.lang=LANG;document.addEventListener('DOMContentLoaded',
             isDefault=c["Id"] == s.get("DefaultCredentialId"),
             uses=sum(d.get("CredentialId") == c["Id"] for d in data["Devices"])) for c in data["Credentials"]]
         return dict(t="state", version=VERSION, platform="linux", configPath=str(self.store.home),
-            projectUrl="https://github.com/soundzwave/hostdeck", devices=self.store.device_dtos(),
+            projectUrl="https://github.com/soundzwave/hostdeck-public", devices=self.store.device_dtos(),
             credentials=credentials, snippets=[{camel(k): v for k, v in x.items()} for x in data["Snippets"]],
             knownHosts=[dict(key=k, value=v) for k, v in sorted(data["KnownHosts"].items())],
             settings=settings, languages=[dict(code="en", name="English"), dict(code="ru", name="Русский")],
@@ -857,7 +857,7 @@ document.documentElement.lang=LANG;document.addEventListener('DOMContentLoaded',
         elif command == "toggleSidebar":
             self.sidebar.web.set_visible(not self.sidebar.web.get_visible())
         elif command.startswith("update"):
-            self.open_url("https://github.com/soundzwave/hostdeck/releases")
+            self.open_url("https://github.com/soundzwave/hostdeck-public/releases")
 
     def clipboard(self, text, secret=False):
         clipboard = self.window.get_clipboard()

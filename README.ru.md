@@ -6,7 +6,7 @@ SSH, SFTP, Telnet, COM-порт, WinBox, RDP, VNC, веб-интерфейсы �
 во вкладках одного окна, с зашифрованным хранилищем паролей и ключей. Для Windows 10/11; сделан сетевым
 инженером для работы с MikroTik, Cisco и Linux, в духе MobaXterm.
 
-[English](README.md) · Русский · [Скачать](https://github.com/soundzwave/hostdeck/releases/latest)
+[English](README.md) · Русский · [Скачать](https://github.com/soundzwave/hostdeck-public/releases/latest)
 
 Экспериментальная нативная версия для **Linux ARM64 / buntOS на Lenovo TB375FC**:
 [установка, сборка и различия с Windows](linux/README.md). GTK4/WebKit, общий веб-интерфейс
@@ -54,7 +54,7 @@ SSH, SFTP, Telnet, COM-порт, WinBox, RDP, VNC, веб-интерфейсы �
 
 ## Установка
 
-`Hostdeck-<версия>-x64.msi` из [релизов](https://github.com/soundzwave/hostdeck/releases): ставится для текущего
+`Hostdeck-<версия>-x64.msi` из [релизов](https://github.com/soundzwave/hostdeck-public/releases): ставится для текущего
 пользователя в `%LocalAppData%\Programs\Hostdeck` без прав администратора, .NET внутри. MSI пока не подписан —
 SmartScreen может предупредить при первом запуске («Подробнее → Выполнить в любом случае»). Нужен Microsoft Edge
 WebView2 Runtime (в Windows 11 есть).
