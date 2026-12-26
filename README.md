@@ -186,20 +186,6 @@ Optional release signing: put the SHA-256 of a code-signing certificate into `Up
 signs `Hostdeck.exe`, `Hostdeck.dll` and the MSI with it (from `Cert:\CurrentUser\My`, or `-Pfx`), and Hostdeck
 installs only updates signed by a listed certificate. Empty (the default): updates are checked by SHA-256 alone.
 
-### Releasing
-
-1. Add a `## <version> — <date>` section to `CHANGELOG.md`; it becomes the release notes.
-2. Set the version in `Hostdeck.csproj` and `installer\Hostdeck.Installer.wixproj` (for local builds; CI takes it from the tag).
-3. `git tag v<version>` and `git push origin v<version>`.
-4. `.github/workflows/release.yml` runs the tests, builds the MSI on a GitHub-hosted Windows runner and publishes the
-   release with the CHANGELOG section and the file's SHA-256, which the in-app updater checks. The update check reads
-   the releases anonymously, so the repository has to be public for it to work.
-
-The workflow publishes tags such as `v0.2.1-beta` as regular GitHub releases. GitHub excludes releases marked as
-prereleases from the `releases/latest` endpoint used by Hostdeck.
-
-`HOSTDECK_UPDATE_API=<url>` points the update check at another "latest release" endpoint (tests).
-
 ## Layout
 
 | Path | What |
