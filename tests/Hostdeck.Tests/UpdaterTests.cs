@@ -19,7 +19,7 @@ public sealed class UpdaterTests : IDisposable
         TestHome.Reset();
         listener.Start();
         _ = ServeAsync();
-        Environment.SetEnvironmentVariable("HOSTDECK_UPDATE_API", $"http://127.0.0.1:{Port}/repos/soundzwave/hostdeck/releases/latest");
+        Environment.SetEnvironmentVariable("HOSTDECK_UPDATE_API", $"http://127.0.0.1:{Port}/repos/soundzwave/hostdeck-public/releases/latest");
     }
 
     int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
@@ -63,7 +63,7 @@ public sealed class UpdaterTests : IDisposable
     {
         var sha = new string('a', 64);
         answer = $$$"""
-            {"tag_name":"v9.1.0-beta","name":"Hostdeck 9.1.0-beta","html_url":"https://github.com/soundzwave/hostdeck/releases/tag/v9.1.0-beta",
+            {"tag_name":"v9.1.0-beta","name":"Hostdeck 9.1.0-beta","html_url":"https://github.com/soundzwave/hostdeck-public/releases/tag/v9.1.0-beta",
              "body":"- Terminal background\n\nSHA256: {{{sha}}}","published_at":"2026-11-26T12:00:00Z",
              "assets":[{"name":"Hostdeck-9.1.0-beta-x64.msi","browser_download_url":"https://example.test/Hostdeck-9.1.0-beta-x64.msi"}]}
             """;
@@ -77,7 +77,7 @@ public sealed class UpdaterTests : IDisposable
         Assert.Equal(sha, r.Sha256);
         Assert.Equal("https://example.test/Hostdeck-9.1.0-beta-x64.msi", r.MsiUrl);
         Assert.Equal("Hostdeck-9.1.0-beta-x64.msi", r.MsiName);
-        Assert.Equal("https://github.com/soundzwave/hostdeck/releases/tag/v9.1.0-beta", r.PageUrl);
+        Assert.Equal("https://github.com/soundzwave/hostdeck-public/releases/tag/v9.1.0-beta", r.PageUrl);
         Assert.True(Updater.Available);
     }
 

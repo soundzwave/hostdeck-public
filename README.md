@@ -6,7 +6,7 @@ SSH, SFTP, Telnet, serial port, WinBox, RDP, VNC, device web interfaces and loca
 in the tabs of one window, with an encrypted vault for passwords and keys. For Windows 10/11; made by a network
 engineer for MikroTik, Cisco and Linux work, MobaXterm-style.
 
-English · [Русский](README.ru.md) · [Download](https://github.com/soundzwave/hostdeck/releases/latest)
+English · [Русский](README.ru.md) · [Download](https://github.com/soundzwave/hostdeck-public/releases/latest)
 
 ## Screenshots
 
@@ -130,10 +130,12 @@ These demo screenshots are from 0.1.0-beta.
 
 ## Install
 
-Download `Hostdeck-<version>-x64.msi` from [Releases](https://github.com/soundzwave/hostdeck/releases). It installs for
+Download `Hostdeck-<version>-x64.msi` from [Releases](https://github.com/soundzwave/hostdeck-public/releases). It installs for
 the current user into `%LocalAppData%\Programs\Hostdeck` (no administrator rights), with Start menu and desktop
 shortcuts; .NET is included. The MSI is not code-signed, so Windows SmartScreen may warn on the first run
 (*More info → Run anyway*). Microsoft Edge WebView2 Runtime is required (it is part of Windows 11).
+
+If you installed a build from the previous repository, install this MSI once to switch the update feed and issue links to the public repository.
 
 ## Keys
 

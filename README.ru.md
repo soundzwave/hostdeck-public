@@ -6,7 +6,7 @@ SSH, SFTP, Telnet, COM-порт, WinBox, RDP, VNC, веб-интерфейсы �
 во вкладках одного окна, с зашифрованным хранилищем паролей и ключей. Для Windows 10/11; сделан сетевым
 инженером для работы с MikroTik, Cisco и Linux, в духе MobaXterm.
 
-[English](README.md) · Русский · [Скачать](https://github.com/soundzwave/hostdeck/releases/latest)
+[English](README.md) · Русский · [Скачать](https://github.com/soundzwave/hostdeck-public/releases/latest)
 
 Интерфейс по умолчанию на английском; русский включается в *Settings → Interface → Language · Язык → Русский*
 (после перезапуска).
@@ -83,10 +83,12 @@ Hostdeck 0.2.1-beta с демонстрационными данными. Ико
 
 ## Установка
 
-`Hostdeck-<версия>-x64.msi` из [релизов](https://github.com/soundzwave/hostdeck/releases): ставится для текущего
+`Hostdeck-<версия>-x64.msi` из [релизов](https://github.com/soundzwave/hostdeck-public/releases): ставится для текущего
 пользователя в `%LocalAppData%\Programs\Hostdeck` без прав администратора, .NET внутри. MSI не подписан —
 SmartScreen может предупредить при первом запуске («Подробнее → Выполнить в любом случае»). Нужен Microsoft Edge
 WebView2 Runtime (в Windows 11 есть).
+
+Если у вас стоит сборка из прежнего репозитория, один раз установите этот MSI, чтобы переключить обновления и ссылки на задачи на публичный репозиторий.
 
 Клавиши, расположение данных, сборка, тесты и выпуск версий — в [README.md](README.md).
 

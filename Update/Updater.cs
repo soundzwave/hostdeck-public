@@ -18,7 +18,7 @@ sealed record Release(string Version, string Notes, DateTime? Date, string? MsiU
 /// </summary>
 static partial class Updater
 {
-    public const string Repository = "soundzwave/hostdeck";
+    public const string Repository = "soundzwave/hostdeck-public";
     public const string ProjectPage = "https://github.com/" + Repository;
     public const string ReleasesPage = ProjectPage + "/releases";
 
