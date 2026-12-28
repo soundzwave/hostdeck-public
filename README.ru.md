@@ -3,8 +3,7 @@
 # Hostdeck
 
 SSH, SFTP, Telnet, COM-порт, WinBox, RDP, VNC, веб-интерфейсы устройств и локальные терминалы (cmd, PowerShell)
-во вкладках одного окна, с зашифрованным хранилищем паролей и ключей. Для Windows 10/11; сделан сетевым
-инженером для работы с MikroTik, Cisco и Linux, в духе MobaXterm.
+во вкладках одного окна, с зашифрованным хранилищем паролей и ключей. Для Windows 10/11; сделан для работы с MikroTik, Cisco и Linux, в духе MobaXterm.
 
 [English](README.md) · Русский · [Скачать](https://github.com/soundzwave/hostdeck-public/releases/latest)
 
