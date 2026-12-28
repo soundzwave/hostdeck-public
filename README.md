@@ -3,8 +3,7 @@
 # Hostdeck
 
 SSH, SFTP, Telnet, serial port, WinBox, RDP, VNC, device web interfaces and local terminals (cmd, PowerShell)
-in the tabs of one window, with an encrypted vault for passwords and keys. For Windows 10/11; made by a network
-engineer for MikroTik, Cisco and Linux work, MobaXterm-style.
+in the tabs of one window, with an encrypted vault for passwords and keys. For Windows 10/11; made for MikroTik, Cisco and Linux work, MobaXterm-style.
 
 English · [Русский](README.ru.md) · [Download](https://github.com/soundzwave/hostdeck-public/releases/latest)
 
